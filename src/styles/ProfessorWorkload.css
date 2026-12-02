@@ -421,34 +421,6 @@
   }
 }
 
-/* --- Report Print Button --- */
-.pw-report-print-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 18px;
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
-  background: var(--card-bg, #f8fafc);
-  color: var(--text-main);
-  font-size: 0.95rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  white-space: nowrap;
-}
-
-.pw-report-print-btn:hover {
-  background: var(--accent-primary, #6366f1);
-  color: #ffffff;
-  border-color: var(--accent-primary, #6366f1);
-  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.2);
-}
-
-.pw-report-print-btn svg {
-  flex-shrink: 0;
-}
-
 /* --- Responsive Layout --- */
 @media (max-width: 768px) {
   .professor-workload-container {
@@ -496,11 +468,6 @@
 
   .pw-select {
     width: 100%;
-  }
-
-  .pw-report-print-btn {
-    width: 100%;
-    justify-content: center;
   }
 }
 

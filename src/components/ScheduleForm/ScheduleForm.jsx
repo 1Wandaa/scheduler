@@ -1236,33 +1236,52 @@ function ScheduleForm({ rooms, professors, subjects, sections, onSchedule, valid
               {(scheduleMode === 'fourDay' ? FOUR_DAY_DAYS : DAYS).map(day => {
                 const shortDay = day.substring(0, 3);
                 const activeDays = Array.isArray(formData.day)
-                  ? formData.day.map(normalizeDay)
-                  : (formData.day ? [normalizeDay(formData.day)] : []);
+                  ? formData.day.map(normalizeDay).filter(Boolean)
+                  : (formData.day ? [normalizeDay(formData.day)].filter(Boolean) : []);
                 const isActive = activeDays.includes(day);
                 const isConflict = isActive && checkConflict({ day });
+                const shouldAutoPair = !selectedSubject || selectedSubject?.hasLecLab || (Number(selectedSubject?.credits || 3) > Number(selectedSubject?.hoursPerMeeting || 1.5));
+                const partnerPreview = shouldAutoPair && activeDays.length === 0 ? resolveToDayPair(day, scheduleMode) : [day];
+                const buttonTitle = isConflict
+                  ? 'Occupied schedule on this day'
+                  : (partnerPreview.length > 1 ? `Auto-selects ${partnerPreview.join(' & ')}` : day);
                 return (
                   <button
                     key={day}
                     type="button"
                     onClick={() => {
+                      if (activeDays.includes(day) && openTimeSlotDay === day) {
+                        setOpenTimeSlotDay(null);
+                      }
                       setFormData(prev => {
                         const prevDays = Array.isArray(prev.day)
-                          ? prev.day.map(normalizeDay)
-                          : (prev.day ? [normalizeDay(prev.day)] : []);
-                        let newDays;
+                          ? prev.day.map(normalizeDay).filter(Boolean)
+                          : (prev.day ? [normalizeDay(prev.day)].filter(Boolean) : []);
+                        let rawNewDays;
                         if (prevDays.includes(day)) {
-                          newDays = prevDays.filter(d => d !== day);
-                        } else if (prevDays.length === 0 && (selectedSubject?.hasLecLab || (Number(selectedSubject?.credits || 3) > Number(selectedSubject?.hoursPerMeeting || 1.5)))) {
-                          newDays = resolveToDayPair(day, scheduleMode);
+                          rawNewDays = prevDays.filter(d => d !== day);
+                        } else if (prevDays.length === 0 && shouldAutoPair) {
+                          rawNewDays = resolveToDayPair(day, scheduleMode);
                         } else {
-                          newDays = [...prevDays, day];
+                          rawNewDays = [...prevDays, day];
                         }
-                        return { ...prev, day: newDays };
+                        const newDays = [...new Set(rawNewDays)].sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
+                        const prevTimeSlot = typeof prev.timeSlot === 'object' && prev.timeSlot !== null ? prev.timeSlot : {};
+                        const existingTime = prevDays.map(d => prevTimeSlot[d]).find(Boolean) || '';
+                        const nextTimeSlot = {};
+                        newDays.forEach(d => {
+                          if (prevTimeSlot[d]) {
+                            nextTimeSlot[d] = prevTimeSlot[d];
+                          } else if (existingTime) {
+                            nextTimeSlot[d] = existingTime;
+                          }
+                        });
+                        return { ...prev, day: newDays, timeSlot: nextTimeSlot };
                       });
                       setValidation(null);
                     }}
                     className={`day-btn ${isActive ? 'active' : ''} ${isConflict ? 'has-conflict' : ''}`}
-                    title={isConflict ? 'Occupied schedule on this day' : ''}
+                    title={buttonTitle}
                   >
                     {shortDay}
                   </button>

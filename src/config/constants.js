@@ -60,19 +60,15 @@ export function getSlotDurationHours(timeSlotOrIndex, scheduleMode) {
 export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 export const FOUR_DAY_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday'];
 
-// Preferred day pairs for the scheduling engine
+// Preferred partner day pairs for the scheduling engine (Mon–Wed, Tue–Thu)
 export const PREFERRED_PAIRS_STANDARD = [
-  ['Monday', 'Thursday'],
-  ['Tuesday', 'Thursday'],
-  ['Tuesday', 'Friday'],
   ['Monday', 'Wednesday'],
-  ['Wednesday', 'Friday']
+  ['Tuesday', 'Thursday'],
 ];
 
 export const PREFERRED_PAIRS_FOUR_DAY = [
   ['Monday', 'Wednesday'],
   ['Tuesday', 'Thursday'],
-  ['Monday', 'Thursday'],
 ];
 
 // Schedule mode constants

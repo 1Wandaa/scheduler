@@ -33,7 +33,7 @@ import { generateConflictResolutions } from './conflictResolutionService';
  * @returns {{ valid: boolean, errors: string[], warnings: string[] }}
  */
 export function validateScheduleEntry(
-  { room, professor, subject, section, day, timeSlot, excludeScheduleId = null, scheduleMode, hours, component, respectLabs = true, allowNonSpecialized = false },
+  { room, professor, subject, section, day, timeSlot, excludeScheduleId = null, scheduleMode, hours, component, respectLabs = true, allowNonSpecialized = false, skipSuggestions = false },
   activeSchedules,
   rooms
 ) {
@@ -202,8 +202,9 @@ export function validateScheduleEntry(
     if (subject?.isFoodLab && component !== 'Lecture' && !room?.isFoodLab) errors.push(`Subject "${subject?.code || 'selected'}" requires a food laboratory, but room "${room?.name || 'selected'}" is not a food laboratory.`);
   }
 
+  const hasAnyConflict = Boolean(conflicts.room || conflicts.professor || (section?.id && conflicts.section));
   let suggestions = [];
-  if (Object.keys(conflicts).length > 0 && rooms && rooms.length > 0) {
+  if (hasAnyConflict && !skipSuggestions && rooms && rooms.length > 0) {
     suggestions = generateConflictResolutions(
       { room, professor, subject, section, day, timeSlot, excludeScheduleId, hours, component },
       activeSchedules,
@@ -343,6 +344,7 @@ export async function addSchedulesBatch(newSchedules, activeSchedules, rooms, ac
   const errors = [];
 
   // Validate each schedule against both existing schedules AND already-accepted batch entries
+  const combinedSchedules = [...activeSchedules];
   for (const s of newSchedules) {
     const check = validateScheduleEntry(
       { 
@@ -357,13 +359,15 @@ export async function addSchedulesBatch(newSchedules, activeSchedules, rooms, ac
         hours: s.hours, 
         component: s.component,
         respectLabs,
-        allowNonSpecialized: options?.allowNonSpecialized === true
+        allowNonSpecialized: options?.allowNonSpecialized === true,
+        skipSuggestions: true
       },
-      [...activeSchedules, ...validSchedules],
+      combinedSchedules,
       rooms
     );
     if (check.valid) {
       validSchedules.push(s);
+      combinedSchedules.push(s);
     } else {
       const reasonStr = check.errors.join(', ');
       console.warn(`[addSchedulesBatch] Rejected ${s.subject?.code} (${s.component || 'standard'}) on ${s.day} at ${s.timeSlot?.label}: ${reasonStr}`, { hours: s.hours, hoursPerMeeting: s.subject?.hoursPerMeeting, timeSlotId: s.timeSlot?.id });

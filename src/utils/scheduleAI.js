@@ -46,13 +46,51 @@ export function buildEligibleProfessorPools(professors, subjects, sections) {
   return result;
 }
 
+const AI_TIMEOUT_MS = 10000;
+
+function withTimeoutAndAbort(promise, timeoutMs = AI_TIMEOUT_MS, signal = null) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Aborted'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`AI request timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    const onAbort = () => {
+      cleanup();
+      reject(new Error('Aborted'));
+    };
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+    promise.then(
+      (val) => {
+        cleanup();
+        resolve(val);
+      },
+      (err) => {
+        cleanup();
+        reject(err);
+      }
+    );
+  });
+}
+
 /**
  * Ask Gemini to semantically rank which professors are the best fit for each
  * subject. AI output is post-filtered to only include GA-feasible professors.
  *
  * @returns {Object|null} Map of subjectId → ranked array of professorIds, or null on failure
  */
-export async function suggestProfessorMatches(professors, subjects, sections, scheduled = []) {
+export async function suggestProfessorMatches(professors, subjects, sections, scheduled = [], options = {}) {
   if (!professors?.length || !subjects?.length) return null;
 
   try {
@@ -106,7 +144,7 @@ SCHEDULER CONSTRAINTS (you must respect these):
 1. Only professors listed in the ELIGIBLE POOLS below may be ranked for each subject — never suggest IDs outside that pool.
 2. A professor with assigned sections can ONLY teach those sections for that subject.
 3. One professor must teach ALL meetings of a subject for a given section (no mixed assignments).
-4. Meeting days should pair Mon↔Thu or Tue↔Fri when a subject meets twice per week.
+4. Meeting days should pair Mon↔Wed or Tue↔Thu when a subject meets twice per week.
 5. All meetings of the same subject+section share the same room and time slot on different days.
 6. Lab subjects (lab:yes) require rooms with computers.
 7. Prefer professors with more remaining workload capacity.
@@ -133,25 +171,29 @@ ${subSummary}
 Only include these subject IDs: [${neededSubjectIds.join(', ')}]
 Rank professor IDs from best fit to worst fit within each subject's eligible pool.`;
 
-    const result = await generativeModel.generateContent({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.1,
-        maxOutputTokens: 2048,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: SchemaType.ARRAY,
-          items: {
-            type: SchemaType.OBJECT,
-            properties: {
-              subjectId: { type: SchemaType.STRING },
-              professorIds: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } }
-            },
-            required: ["subjectId", "professorIds"]
+    const result = await withTimeoutAndAbort(
+      generativeModel.generateContent({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: 2048,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: SchemaType.ARRAY,
+            items: {
+              type: SchemaType.OBJECT,
+              properties: {
+                subjectId: { type: SchemaType.STRING },
+                professorIds: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } }
+              },
+              required: ["subjectId", "professorIds"]
+            }
           }
-        }
-      },
-    });
+        },
+      }),
+      AI_TIMEOUT_MS,
+      options?.signal
+    );
 
     const parsedArray = JSON.parse(result.response.text());
     const validProfIds = new Set(professors.map(p => p.id));
@@ -187,9 +229,10 @@ Rank professor IDs from best fit to worst fit within each subject's eligible poo
  * AI Pass 4: Resolve Unscheduled Classes by relaxing constraints.
  * Allows small workload overrides (+3 max units) and restricts to Dept/Shared rooms.
  */
-// eslint-disable-next-line no-unused-vars
-export async function resolveUnscheduledClasses(unscheduledGroups, context, constraints) {
+export async function resolveUnscheduledClasses(unscheduledGroups, context, _constraints, options = {}) {
   if (!unscheduledGroups?.length) return [];
+  // Cap AI batch size so prompt and response complete quickly within token & timeout limits
+  const cappedGroups = unscheduledGroups.slice(0, 15);
   // eslint-disable-next-line no-unused-vars
   const { professors, rooms, activeSchedules, subjects, sections } = context;
 
@@ -223,7 +266,7 @@ export async function resolveUnscheduledClasses(unscheduledGroups, context, cons
     }
   }
 
-  const groupContexts = unscheduledGroups.map((g, idx) => {
+  const groupContexts = cappedGroups.map((g, idx) => {
     const { subject, section, count } = g;
     const eligibleProfs = getEligibleProfessors(professors, subject, section);
     const neededUnits = getSubjectComponentUnits(subject, g.component);
@@ -255,7 +298,7 @@ RULES FOR RESOLVING CONFLICTS:
 1. No Double Booking: A room or professor CANNOT be booked for two classes at the same time. Check their Occupied slots carefully!
 2. Overriding Professor Max Units: You MAY assign a professor up to 3 units OVER their standard max limit if no other professor is available.
 3. Allowed Rooms: You MUST use rooms that are either "SHARED" or belong to the section's department. Do NOT use rooms from completely unrelated departments unless it's a "SHARED" room.
-4. Meeting Count: If a group needs "Meetings Needed: 2", you must return 2 schedule entries for that group on different days.
+4. Meeting Count & Friday Overflow: If a group needs "Meetings Needed: 2", prefer Monday↔Wednesday or Tuesday↔Thursday partner days when available; if Monday–Thursday partner days are full, schedule overflow sessions on Friday (e.g. Wednesday↔Friday, Tuesday↔Friday, Monday↔Friday, or Friday slots).
 5. Provide a 'prescriptionNote' for each entry explaining what constraint was relaxed (e.g. "Overrode max units by 3 for Professor X" or "Used SHARED room to avoid conflict").
 6. LUNCH BREAK (11:30 AM - 12:30 PM): No class may be scheduled during 11:30 AM to 12:30 PM. A class MUST NOT start at a time slot where its duration would extend past 11:30 AM. Time slot id 10 (11:30-12:00) and id 19 (12:00-12:30) are lunch break slots and MUST NEVER be used. Classes in the morning must end by 11:30 AM (e.g. 10:00-11:30) or start at 12:30 PM (time slot id 11) or later in the afternoon. Do NOT use any time slot that would cause the class to span across or occupy the lunch break.
 7. EARLIEST START (7:30 AM): Classes are NOT allowed to start at 7:00 AM. You MUST NOT use time slot id 1 (7:00 - 7:30). The earliest allowed start time is 7:30 AM (time slot id 2).
@@ -287,29 +330,33 @@ Provide your response in JSON matching this schema:
 Only provide valid, non-overlapping placements. If a group cannot be placed even with relaxed rules, omit it.`;
 
   try {
-    const result = await generativeModel.generateContent({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.1,
-        maxOutputTokens: 2048,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: SchemaType.ARRAY,
-          items: {
-            type: SchemaType.OBJECT,
-            properties: {
-              groupIndex: { type: SchemaType.NUMBER },
-              day: { type: SchemaType.STRING },
-              timeSlotId: { type: SchemaType.NUMBER },
-              roomId: { type: SchemaType.STRING },
-              professorId: { type: SchemaType.STRING },
-              prescriptionNote: { type: SchemaType.STRING },
-            },
-            required: ["groupIndex", "day", "timeSlotId", "roomId", "professorId", "prescriptionNote"]
+    const result = await withTimeoutAndAbort(
+      generativeModel.generateContent({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: 2048,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: SchemaType.ARRAY,
+            items: {
+              type: SchemaType.OBJECT,
+              properties: {
+                groupIndex: { type: SchemaType.NUMBER },
+                day: { type: SchemaType.STRING },
+                timeSlotId: { type: SchemaType.NUMBER },
+                roomId: { type: SchemaType.STRING },
+                professorId: { type: SchemaType.STRING },
+                prescriptionNote: { type: SchemaType.STRING },
+              },
+              required: ["groupIndex", "day", "timeSlotId", "roomId", "professorId", "prescriptionNote"]
+            }
           }
-        }
-      },
-    });
+        },
+      }),
+      AI_TIMEOUT_MS,
+      options?.signal
+    );
 
     return JSON.parse(result.response.text());
   } catch (error) {

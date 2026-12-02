@@ -20,7 +20,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { suggestProfessorMatches } from '../../utils/scheduleAI';
-import { TIME_SLOTS, DAYS, SCHEDULE_MODES } from '../../config/constants';
+import { TIME_SLOTS, DAYS, SCHEDULE_MODES, getScheduleConfig } from '../../config/constants';
 import {
   getMeetingTimeLabel,
   professorMatchesSubject,
@@ -301,7 +301,7 @@ function AutoScheduler({
       if (aiAssisted) {
         try {
           setAiStatus('Matching professors with subjects...');
-          aiProfessorMap = await suggestProfessorMatches(professors, activeSemesterSubjects, sections, schedules);
+          aiProfessorMap = await suggestProfessorMatches(professors, activeSemesterSubjects, sections, schedules, { signal: controller.signal });
           if (controller.signal.aborted) return;
 
           if (aiProfessorMap) {
@@ -318,9 +318,11 @@ function AutoScheduler({
 
       if (controller.signal.aborted) return;
 
-      const constraints = { respectLabs, preventDoubleBooking, aiProfessorMap, scheduleMode, aiAssisted };
+      const preferredPairs = getScheduleConfig(scheduleMode).preferredPairs;
+      const constraints = { respectLabs, preventDoubleBooking, aiProfessorMap, scheduleMode, preferredPairs, aiAssisted };
       const schedulerOptions = {
         onProgress: (p) => setProgress(p),
+        onStatus: (msg) => setAiStatus(msg),
         signal: controller.signal,
       };
 
@@ -886,11 +888,11 @@ function AutoScheduler({
           <Clock size={14} className="text-muted" style={{ flexShrink: 0, marginTop: '2px' }} />
           {scheduleMode === SCHEDULE_MODES.FOUR_DAY ? (
             <p>
-              <strong>Mon–Thu:</strong> Morning (7:00 AM – 11:30 AM), Lunch (11:30 AM – 12:30 PM), Afternoon (12:30 PM – 6:00 PM).
+              <strong>Mon–Thu:</strong> Morning (7:00 AM – 11:30 AM), Lunch (11:30 AM – 12:30 PM), Afternoon (12:30 PM – 6:00 PM). Partner days: <strong>Mon–Wed</strong> &amp; <strong>Tue–Thu</strong>.
             </p>
           ) : (
             <p>
-              <strong>Mon–Fri:</strong> Morning (7:30 AM – 11:30 AM), Lunch (11:30 AM – 12:30 PM), Afternoon (12:30 PM – 5:00 PM).
+              <strong>Mon–Fri:</strong> Morning (7:30 AM – 11:30 AM), Lunch (11:30 AM – 12:30 PM), Afternoon (12:30 PM – 5:00 PM). Partner days: <strong>Mon–Wed</strong> &amp; <strong>Tue–Thu</strong> (uses <strong>Friday</strong> when partner days are full).
             </p>
           )}
         </div>
@@ -991,10 +993,10 @@ function AutoScheduler({
             />
           </div>
           <p className="autosched-progress-detail">
-            {progress.pass === 1 && 'Step 1: Assigning main rooms and days...'}
-            {progress.pass === 2 && 'Step 2: Checking shared rooms and alternate days...'}
-            {progress.pass === 3 && 'Step 3: Fitting remaining classes in open rooms...'}
-            {progress.pass === 4 && 'Step 4: Resolving remaining conflicts...'}
+            {progress.pass === 1 && 'Step 1: Assigning main rooms and partner days (Mon–Wed, Tue–Thu)...'}
+            {progress.pass === 2 && 'Step 2: Checking shared rooms and Friday overflow slots...'}
+            {progress.pass === 3 && (progress.detail || 'Step 3: Fitting remaining classes in open rooms...')}
+            {progress.pass === 4 && (progress.detail || 'Step 4: Resolving remaining conflicts...')}
             {progress.pass === 0 && 'Starting scheduler...'}
           </p>
         </div>

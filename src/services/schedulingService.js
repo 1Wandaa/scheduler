@@ -16,7 +16,8 @@ import {
   applyAIRanking,
   slotsNeededFromIndex,
   getTimeSlotIndex,
-  schedulesOverlap,
+  entitiesMatch,
+  normalizeDay,
   getEligibleRoomsTiered,
   isRoomAllowedFor,
   isProfessorAllowedInRoom,
@@ -24,6 +25,7 @@ import {
   professorPrefersRoom,
   getMeetingTimeLabel,
   getScheduleTimeRange,
+  resolveToDayPair,
   DEFAULT_MAX_UNITS,
   getSubjectComponentUnits,
   computeProfessorWorkloadUnits,
@@ -42,6 +44,18 @@ function yieldToMain() {
     ch.port1.onmessage = () => resolve();
     ch.port2.postMessage(null);
   });
+}
+
+const FRAME_BUDGET_MS = 16;
+function createFrameYielder() {
+  let lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return async (force = false) => {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (force || now - lastYield >= FRAME_BUDGET_MS) {
+      await yieldToMain();
+      lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+  };
 }
 
 //
@@ -161,14 +175,15 @@ function buildAssignments(subjects, sections, activeSemester, filter) {
  */
 export async function runTargetedScheduler(assignments, context, constraints, addScheduleFn, options = {}) {
   const { professors, rooms, activeSchedules } = context;
-  const { onProgress, signal } = options;
+  const { onProgress, onStatus, signal } = options;
+  const maybeYield = createFrameYielder();
 
   // Resolve schedule mode configuration (standard 5-day or 4-day)
   const scheduleMode = constraints?.scheduleMode || 'standard';
   const config = getScheduleConfig(scheduleMode);
   const ACTIVE_TIME_SLOTS = config.timeSlots;
   const ACTIVE_DAYS = config.days;
-  const PREFERRED_PAIRS = config.preferredPairs;
+  const PREFERRED_PAIRS = constraints?.preferredPairs || config.preferredPairs;
 
   // Early abort check - yield so pending Cancel clicks can fire
   await yieldToMain();
@@ -178,8 +193,60 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
   const unscheduled = [];
   const fixedRoom = constraints?.fixedRoom || null;
   const fixedProfessor = constraints?.fixedProfessor || null;
-  const temp = [...activeSchedules];
-  
+  const temp = [];
+  const tempByDay = new Map();
+  const rangeCache = new WeakMap();
+  const slotInfoCache = new WeakMap();
+  const candidateSlotMetaCache = new Map();
+
+  const getCachedRange = (s) => {
+    let r = rangeCache.get(s);
+    if (!r) {
+      r = getScheduleTimeRange(s, scheduleMode);
+      rangeCache.set(s, r);
+    }
+    return r;
+  };
+
+  const getCachedSlotInfo = (s) => {
+    let info = slotInfoCache.get(s);
+    if (!info) {
+      const sStart = getTimeSlotIndex(s.timeSlot, scheduleMode);
+      const sNeeded = sStart >= 0 ? slotsNeededFromIndex(sStart, s.hours || s.subject?.hoursPerMeeting, scheduleMode) : 0;
+      info = { startIdx: sStart, endIdx: sStart + sNeeded - 1 };
+      slotInfoCache.set(s, info);
+    }
+    return info;
+  };
+
+  const addTemp = (item) => {
+    temp.push(item);
+    const d = normalizeDay(item.day) || item.day;
+    let arr = tempByDay.get(d);
+    if (!arr) {
+      arr = [];
+      tempByDay.set(d, arr);
+    }
+    arr.push(item);
+  };
+
+  const addTempMany = (items) => {
+    for (let i = 0; i < items.length; i++) addTemp(items[i]);
+  };
+
+  const removeTemp = (item) => {
+    const idx = temp.indexOf(item);
+    if (idx !== -1) temp.splice(idx, 1);
+    const d = normalizeDay(item.day) || item.day;
+    const arr = tempByDay.get(d);
+    if (arr) {
+      const di = arr.indexOf(item);
+      if (di !== -1) arr.splice(di, 1);
+    }
+  };
+
+  addTempMany(activeSchedules);
+
   let lastValidationError = null;
 
   const wrappedAddSchedule = async (s) => {
@@ -196,23 +263,26 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     const componentStr = a.component ? `_${a.component}` : '';
     const key = `${a.section?.id || 'none'}_${a.subject?.id}${componentStr}`;
     if (!groupsMap.has(key)) {
-      groupsMap.set(key, { 
-        subject: a.subject, 
-        section: a.section, 
-        component: a.component, 
-        targetDuration: a.targetDuration, 
-        count: 0 
+      groupsMap.set(key, {
+        subject: a.subject,
+        section: a.section,
+        component: a.component,
+        targetDuration: a.targetDuration,
+        count: 0
       });
     }
     groupsMap.get(key).count++;
   }
 
-  // Reduce counts by already-scheduled to prevent duplicates
+  // Reduce counts by already-scheduled to prevent duplicates (accounting for consolidated full-block Friday sessions)
   for (const s of temp) {
     const componentStr = s.component ? `_${s.component}` : '';
     const key = `${s.section?.id || 'none'}_${s.subject?.id}${componentStr}`;
     if (groupsMap.has(key)) {
-      groupsMap.get(key).count--;
+      const g = groupsMap.get(key);
+      const sHours = Number(s.hours) || g.targetDuration || 1.5;
+      const meetingsCovered = g.targetDuration > 0 ? Math.max(1, Math.round(sHours / g.targetDuration)) : 1;
+      g.count -= meetingsCovered;
     }
   }
 
@@ -221,7 +291,8 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
 
   // Helper: compute a professor's remaining unit capacity from temp
   const getProfRemainingCapacity = (professor) => {
-    const profSchedules = temp.filter((s) => String(s.professor?.id) === String(professor.id));
+    const profId = String(professor.id);
+    const profSchedules = temp.filter((s) => String(s.professor?.id) === profId);
     const currentLoad = computeProfessorWorkloadUnits(profSchedules);
     const maxUnits = Number(professor.maxUnits) || Number(professor.maxHours) || DEFAULT_MAX_UNITS;
     return maxUnits - currentLoad;
@@ -231,74 +302,114 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
   const allGroups = Array.from(groupsMap.values())
     .filter((g) => g.count > 0)
     .map((g) => {
-      // Pre-compute constraint tightness for sorting
       const eligibleRoomCount = fixedRoom ? 1 : getEligibleRooms(rooms, g.subject, g.section, constraints, g.component).flat.length;
       const profPoolForSort = fixedProfessor ? [fixedProfessor] : getEligibleProfs(professors, g.subject, g.section, constraints);
       const eligibleProfCount = profPoolForSort.length;
-      // Total remaining capacity across all eligible professors - lower = more constrained
       const totalCapacity = profPoolForSort.reduce((sum, p) => sum + Math.max(0, getProfRemainingCapacity(p)), 0);
       return { ...g, _eligibleRooms: eligibleRoomCount, _eligibleProfs: eligibleProfCount, _totalCapacity: totalCapacity };
     })
     .sort((a, b) => {
-      // 1. PE subjects first (very constrained - gym/stage only)
       const aPE = (a.subject?.code || '').toUpperCase().startsWith('PE') ? 1 : 0;
       const bPE = (b.subject?.code || '').toUpperCase().startsWith('PE') ? 1 : 0;
       if (aPE !== bPE) return bPE - aPE;
-      // 2. Lab/FoodLab subjects next (limited room pool)
       const aLab = (a.subject?.requiredLab || a.subject?.isFoodLab) ? 1 : 0;
       const bLab = (b.subject?.requiredLab || b.subject?.isFoodLab) ? 1 : 0;
       if (aLab !== bLab) return bLab - aLab;
-      // 3. Fewest eligible rooms first (most room-constrained)
       if (a._eligibleRooms !== b._eligibleRooms) return a._eligibleRooms - b._eligibleRooms;
-      // 4. Fewest eligible professors first
       if (a._eligibleProfs !== b._eligibleProfs) return a._eligibleProfs - b._eligibleProfs;
-      // 5. Tightest total professor capacity first (most capacity-constrained)
       if (a._totalCapacity !== b._totalCapacity) return a._totalCapacity - b._totalCapacity;
       return 0;
     });
 
   const placedKeys = new Set();
   const totalGroups = allGroups.length;
-  let processedCount = 0;
 
-  // Helper: report progress and yield to UI thread
-  const reportProgress = async (pass, groupIndex, passTotal) => {
-    processedCount++;
+  // Helper: report progress and yield on frame budget
+  const reportProgress = async (pass, groupIndex, passTotal, customRange = null, detail = null) => {
     if (onProgress) {
-      // Weight passes: Pass 1 = 0-40%, Pass 2 = 40-70%, Pass 3 = 70-90%, Pass 4 = 90-100%
-      const passWeights = [0, 0.4, 0.7, 0.9, 1.0];
-      const passStart = passWeights[pass - 1] || 0;
-      const passEnd = passWeights[pass] || 1;
+      // Pass 1 = 0-35%, Pass 2 = 35-60%, Pass 3 = 60-80%, Pass 3.5 = 80-92%, Pass 4 = 92-100%
+      const passWeights = [0, 0.35, 0.60, 0.80, 1.0];
+      const passStart = customRange ? customRange[0] : (passWeights[pass - 1] || 0);
+      const passEnd = customRange ? customRange[1] : (passWeights[pass] || 1);
       const passProgress = passTotal > 0 ? (groupIndex + 1) / passTotal : 1;
       const pct = Math.round((passStart + (passEnd - passStart) * passProgress) * 100);
-      onProgress({ percent: Math.min(pct, 100), placed: placedKeys.size, total: totalGroups, pass });
+      onProgress({ percent: Math.min(pct, 100), placed: placedKeys.size, total: totalGroups, pass, detail });
     }
-    // Yield to UI thread periodically
-    if (processedCount % 2 === 0) await yieldToMain();
+    await maybeYield();
   };
 
   const timetableStart = config.allowSevenAm ? 420 : 450;
   const timetableEnd = 1080; // 6:00 PM
 
-  // Helper: check if a single slot is free for a given combo
-  const isSlotFree = (room, professor, subject, section, day, timeSlot, customHours, customComponent) => {
-    if (isLunchSlot(timeSlot)) return false;
-    const candidate = { room, professor, subject, section, day, timeSlot, hours: customHours, component: customComponent };
-    const range = getScheduleTimeRange(candidate, scheduleMode);
-    if (range && (range.start > 0 || range.end > 0)) {
-      if (range.start < timetableStart || range.start >= timetableEnd || range.end > timetableEnd) return false;
-      if (overlapsLunchBreak(range.start, range.end)) return false;
+  const getSlotMeta = (timeSlot, subject, customHours, customComponent) => {
+    if (isLunchSlot(timeSlot)) return null;
+    const effHours = Number(customHours) || Number(subject?.hoursPerMeeting) || 1.5;
+    const cacheKey = `${timeSlot.id}_${effHours}`;
+    let meta = candidateSlotMetaCache.get(cacheKey);
+    if (meta === undefined) {
+      const startIdx = getTimeSlotIndex(timeSlot, scheduleMode);
+      const neededSlots = startIdx >= 0 ? slotsNeededFromIndex(startIdx, effHours, scheduleMode) : 0;
+      if (startIdx < 0 || neededSlots === 0) {
+        meta = null;
+      } else {
+        const range = getScheduleTimeRange(
+          { timeSlot, hours: effHours, subject: { hoursPerMeeting: effHours }, component: customComponent },
+          scheduleMode
+        );
+        if (
+          !range ||
+          (range.start === 0 && range.end === 0) ||
+          range.start < timetableStart ||
+          range.start >= timetableEnd ||
+          range.end > timetableEnd ||
+          overlapsLunchBreak(range.start, range.end)
+        ) {
+          meta = null;
+        } else {
+          meta = { startIdx, endIdx: startIdx + neededSlots - 1, neededSlots, start: range.start, end: range.end };
+        }
+      }
+      candidateSlotMetaCache.set(cacheKey, meta);
     }
-    // Check for time conflicts with already-scheduled classes
-    if (temp.some((s) => schedulesOverlap(candidate, s, scheduleMode))) return false;
-    const startIdx = getTimeSlotIndex(timeSlot, scheduleMode);
-    if (startIdx < 0 || slotsNeededFromIndex(startIdx, customHours || subject?.hoursPerMeeting, scheduleMode) === 0) return false;
-    if (subject?.code?.toUpperCase().startsWith('PE') && (String(timeSlot.id) === '1' || String(timeSlot.id) === '2')) return false;
+    if (!meta) return null;
+    if (subject?.code?.toUpperCase().startsWith('PE') && (String(timeSlot.id) === '1' || String(timeSlot.id) === '2')) {
+      return null;
+    }
+    return meta;
+  };
+
+  // Fast O(day-items) conflict check using cached minute ranges before entity matching
+  const isSlotFree = (room, professor, subject, section, day, timeSlot, customHours, customComponent, precomputedMeta = null) => {
+    const meta = precomputedMeta || getSlotMeta(timeSlot, subject, customHours, customComponent);
+    if (!meta) return false;
+
+    const dayScheds = tempByDay.get(day);
+    if (!dayScheds || dayScheds.length === 0) return true;
+
+    const candStart = meta.start;
+    const candEnd = meta.end;
+    for (let i = 0; i < dayScheds.length; i++) {
+      const s = dayScheds[i];
+      const sRange = getCachedRange(s);
+      if (sRange.start === 0 && sRange.end === 0) continue;
+      if (candStart >= sRange.end || candEnd <= sRange.start) continue;
+
+      if (
+        entitiesMatch(room, s.room) ||
+        entitiesMatch(professor, s.professor) ||
+        entitiesMatch(section, s.section)
+      ) {
+        return false;
+      }
+    }
     return true;
   };
 
+  const hasStage = rooms.some((r) => (r.name || '').toLowerCase().includes('stage'));
+
   // Helper: attempt to place a single group
-  const tryPlaceGroup = async (group, roomPool, usePairsOnly) => {
+  const tryPlaceGroup = async (group, roomPool, usePairsOnly, placeOpts = {}) => {
+    const { includeDiagnostics = false, allowFlexFallback = true } = placeOpts;
     const { subject, section, count } = group;
     let rawProfPool;
     if (fixedProfessor) {
@@ -307,9 +418,9 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     } else {
       rawProfPool = getEligibleProfs(professors, subject, section, constraints);
     }
-    const hasStage = rooms.some((r) => (r.name || '').toLowerCase().includes('stage'));
 
     if (rawProfPool.length === 0) {
+      if (!includeDiagnostics) return { success: false };
       return {
         success: false,
         reason: fixedProfessor
@@ -324,6 +435,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     }
 
     if (roomPool.length === 0) {
+      if (!includeDiagnostics) return { success: false };
       const labType = subject?.requiredLab ? 'Computer Lab' : subject?.isFoodLab ? 'Food Lab' : 'Standard Room';
       return {
         success: false,
@@ -340,7 +452,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     const profPool = [...rawProfPool].sort((a, b) => {
       const capA = getProfRemainingCapacity(a);
       const capB = getProfRemainingCapacity(b);
-      return capB - capA; // descending: most remaining capacity first
+      return capB - capA;
     });
 
     let profMaxUnitsReached = false;
@@ -348,106 +460,104 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     let profMaxUnitsCount = 0;
     const totalProfsChecked = profPool.length;
 
-    let validPlacements = [];
+    const validPlacements = [];
+    const secIdStr = section?.id != null ? String(section.id) : '';
+    const targetHours = group.targetDuration || subject?.hoursPerMeeting || 1.5;
 
-    // Helper to score a candidate placement (Best Fit Heuristic)
-    const scorePlacement = (candidateDays, candidateTimeSlot, candidateRoom, candidateProf) => {
+    // Fast single-day score computed once per free day
+    const computeSingleDayScore = (day, slotMeta, candidateTimeSlot, candidateRoom, candidateProf) => {
       let score = 0;
-      const startIdx = getTimeSlotIndex(candidateTimeSlot, scheduleMode);
-      const neededSlots = slotsNeededFromIndex(startIdx, group.targetDuration || subject?.hoursPerMeeting, scheduleMode);
-      const endIdx = startIdx + neededSlots - 1;
+      const startIdx = slotMeta.startIdx;
+      const endIdx = slotMeta.endIdx;
+      const profIdStr = String(candidateProf.id);
+      const roomIdStr = String(candidateRoom.id);
 
-      for (const day of candidateDays) {
-        // 1. Check Section Adjacency (Prioritize keeping student schedules contiguous)
-        const secScheds = temp.filter(s => String(s.section?.id) === String(section?.id) && s.day === day);
-        let secAdjacent = false;
-        let secGaps = 0;
-        for (const s of secScheds) {
-          const sStart = getTimeSlotIndex(s.timeSlot, scheduleMode);
-          const sNeeded = slotsNeededFromIndex(sStart, s.hours || s.subject?.hoursPerMeeting, scheduleMode);
-          const sEnd = sStart + sNeeded - 1;
-          if (sEnd === startIdx - 1 || sStart === endIdx + 1) secAdjacent = true;
-          else {
-            // Penalize small un-fillable gaps (e.g. 1 slot = 30 mins, 2 slots = 1 hr)
-            const gap = sStart > endIdx ? sStart - endIdx - 1 : startIdx - sEnd - 1;
-            if (gap === 1) secGaps -= 50; // Severe penalty for 30min gap
-            else if (gap === 2) secGaps -= 10; // Moderate penalty for 60min gap
-          }
-        }
-        if (secAdjacent) score += 30;
-        if (secScheds.length === 0) score += 10; // First class of the day is fine
-        score += secGaps;
+      const dayScheds = tempByDay.get(day);
+      let secCount = 0;
+      let secAdjacent = false;
+      let secGaps = 0;
+      let profAdjacent = false;
+      let profGaps = 0;
+      let roomAdjacent = false;
+      let roomGaps = 0;
 
-        // 2. Check Professor Adjacency
-        const profScheds = temp.filter(s => String(s.professor?.id) === String(candidateProf.id) && s.day === day);
-        let profAdjacent = false;
-        let profGaps = 0;
-        for (const s of profScheds) {
-          const sStart = getTimeSlotIndex(s.timeSlot, scheduleMode);
-          const sNeeded = slotsNeededFromIndex(sStart, s.hours || s.subject?.hoursPerMeeting, scheduleMode);
-          const sEnd = sStart + sNeeded - 1;
-          if (sEnd === startIdx - 1 || sStart === endIdx + 1) profAdjacent = true;
-          else {
-            const gap = sStart > endIdx ? sStart - endIdx - 1 : startIdx - sEnd - 1;
-            if (gap === 1) profGaps -= 30;
-          }
-        }
-        if (profAdjacent) score += 20;
-        score += profGaps;
+      if (dayScheds && dayScheds.length > 0) {
+        for (let i = 0; i < dayScheds.length; i++) {
+          const s = dayScheds[i];
+          const { startIdx: sStart, endIdx: sEnd } = getCachedSlotInfo(s);
+          if (sStart < 0) continue;
 
-        // 3. Check Room Adjacency
-        const roomScheds = temp.filter(s => String(s.room?.id) === String(candidateRoom.id) && s.day === day);
-        let roomAdjacent = false;
-        let roomGaps = 0;
-        for (const s of roomScheds) {
-          const sStart = getTimeSlotIndex(s.timeSlot, scheduleMode);
-          const sNeeded = slotsNeededFromIndex(sStart, s.hours || s.subject?.hoursPerMeeting, scheduleMode);
-          const sEnd = sStart + sNeeded - 1;
-          if (sEnd === startIdx - 1 || sStart === endIdx + 1) roomAdjacent = true;
-          else {
-            const gap = sStart > endIdx ? sStart - endIdx - 1 : startIdx - sEnd - 1;
-            if (gap === 1) roomGaps -= 20; // Try to avoid 30min room gaps
+          if (secIdStr && String(s.section?.id) === secIdStr) {
+            secCount++;
+            if (sEnd === startIdx - 1 || sStart === endIdx + 1) secAdjacent = true;
+            else {
+              const gap = sStart > endIdx ? sStart - endIdx - 1 : startIdx - sEnd - 1;
+              if (gap === 1) secGaps -= 50;
+              else if (gap === 2) secGaps -= 10;
+            }
           }
-        }
-        if (roomAdjacent) score += 15;
-        score += roomGaps;
-
-        // 4. Prefer earlier slots slightly
-        score -= (startIdx * 0.5);
-
-        // 5. Prefer standard institutional ISO period start times
-        const targetHours = group.targetDuration || subject?.hoursPerMeeting || 1.5;
-        const candidateSlotId = Number(candidateTimeSlot.id);
-        if (targetHours === 1.5) {
-          // Standard 1.5-hour blocks start at: 7:00 (1), 8:30 (4), 10:00 (7), 12:30 (11), 2:00 (14), 3:30 (17)
-          if ([1, 4, 7, 11, 14, 17].includes(candidateSlotId)) {
-            score += 25;
+          if (String(s.professor?.id) === profIdStr) {
+            if (sEnd === startIdx - 1 || sStart === endIdx + 1) profAdjacent = true;
+            else {
+              const gap = sStart > endIdx ? sStart - endIdx - 1 : startIdx - sEnd - 1;
+              if (gap === 1) profGaps -= 30;
+            }
           }
-        } else if (targetHours >= 2.5) {
-          // Standard lab blocks start at: 7:00 (1), 8:30 (4), 12:30 (11), 2:00 (14)
-          if ([1, 4, 11, 14].includes(candidateSlotId)) {
-            score += 25;
-          }
-        } else if (targetHours === 1.0) {
-          // 1-hour evening block starts at 5:00 (21)
-          if (candidateSlotId === 21) {
-            score += 20;
+          if (String(s.room?.id) === roomIdStr) {
+            if (sEnd === startIdx - 1 || sStart === endIdx + 1) roomAdjacent = true;
+            else {
+              const gap = sStart > endIdx ? sStart - endIdx - 1 : startIdx - sEnd - 1;
+              if (gap === 1) roomGaps -= 20;
+            }
           }
         }
       }
-      if (professorPrefersRoom(candidateProf, candidateRoom)) {
-        score += 100;
+
+      if (secAdjacent) score += 30;
+      if (secCount === 0) score += 10;
+      score += secGaps;
+
+      if (profAdjacent) score += 20;
+      score += profGaps;
+
+      if (roomAdjacent) score += 15;
+      score += roomGaps;
+
+      score -= (startIdx * 0.5);
+
+      const candidateSlotId = Number(candidateTimeSlot.id);
+      if (targetHours === 1.5) {
+        if (candidateSlotId === 1 || candidateSlotId === 4 || candidateSlotId === 7 || candidateSlotId === 11 || candidateSlotId === 14 || candidateSlotId === 17) {
+          score += 25;
+        }
+      } else if (targetHours >= 2.5) {
+        if (candidateSlotId === 1 || candidateSlotId === 4 || candidateSlotId === 11 || candidateSlotId === 14) {
+          score += 25;
+        }
+      } else if (targetHours === 1.0 && candidateSlotId === 21) {
+        score += 20;
       }
       return score;
     };
 
+    const fridayFallbackPairs = [
+      { pair: ['Wednesday', 'Friday'], bonus: 45 },
+      { pair: ['Tuesday', 'Friday'], bonus: 42 },
+      { pair: ['Monday', 'Friday'], bonus: 40 },
+      { pair: ['Thursday', 'Friday'], bonus: 25 },
+      { pair: ['Monday', 'Thursday'], bonus: 15 },
+    ];
+    const hasFridayInMode = scheduleMode !== 'fourDay' && ACTIVE_DAYS.includes('Friday');
+    const totalFridayHours = count * targetHours;
+
     for (const professor of profPool) {
       if (signal?.aborted) return { success: false };
-      await yieldToMain();
+      await maybeYield();
       if (signal?.aborted) return { success: false };
 
       const isStageLocked = isProfessorStageLocked(professor, rooms);
-      const profSchedules = temp.filter((s) => String(s.professor?.id) === String(professor.id));
+      const profIdStr = String(professor.id);
+      const profSchedules = temp.filter((s) => String(s.professor?.id) === profIdStr);
       const profCurrentLoad = computeProfessorWorkloadUnits(profSchedules);
       const compKey = group.component || (subject?.hasLecLab ? 'full' : 'std');
       const alreadyHasGroup = profSchedules.some(
@@ -477,8 +587,8 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
 
       for (let ri = 0; ri < sortedRoomPool.length; ri++) {
         const room = sortedRoomPool[ri];
-        if (ri % 3 === 0) {
-          await yieldToMain();
+        if (ri % 4 === 0) {
+          await maybeYield();
           if (signal?.aborted) return { success: false };
         }
 
@@ -488,23 +598,65 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
           if (!isStageLocked && isStage) continue;
         }
 
-        // Professor-room compatibility check
         if (!isProfessorAllowedInRoom(room, professor, subject, section, rooms)) continue;
+
+        const profRoomBonus = (professorPrefersRoom(professor, room) ? 100 : 0) + (ri === 0 ? 5 : 0);
 
         for (const timeSlot of ACTIVE_TIME_SLOTS) {
           if (signal?.aborted) return { success: false };
-          if (isLunchSlot(timeSlot)) continue;
-          const startIdx = getTimeSlotIndex(timeSlot, scheduleMode);
-          if (startIdx < 0 || slotsNeededFromIndex(startIdx, group.targetDuration || subject?.hoursPerMeeting, scheduleMode) === 0) continue;
 
-          const isFree = (d) => isSlotFree(room, professor, subject, section, d, timeSlot, group.targetDuration, group.component);
-          const modeAllowsDay = (d) => ACTIVE_DAYS.includes(d);
+          // Consolidated Friday full-session overflow (e.g. 3h or 2h block on Friday when Mon–Wed / Tue–Thu pairs are unavailable)
+          if (!usePairsOnly && hasFridayInMode && count >= 2 && totalFridayHours <= 5.0) {
+            const friFullMeta = getSlotMeta(timeSlot, subject, totalFridayHours, group.component);
+            if (friFullMeta && isSlotFree(room, professor, subject, section, 'Friday', timeSlot, totalFridayHours, group.component, friFullMeta)) {
+              const friSingleScore = computeSingleDayScore('Friday', friFullMeta, timeSlot, room, professor);
+              const friSlotId = Number(timeSlot.id);
+              const cleanBlockBonus = (friSlotId === 2 || friSlotId === 4 || friSlotId === 11 || friSlotId === 14) ? 20 : 0;
+              const fullFridayScore = profRoomBonus + (friSingleScore * 2) + 20 + cleanBlockBonus;
+              validPlacements.push({
+                type: 'friday-block',
+                days: ['Friday'],
+                timeSlot,
+                room,
+                professor,
+                hours: totalFridayHours,
+                score: fullFridayScore
+              });
+            }
+          }
 
-          // Try preferred day pairs for 2-meeting classes
+          const slotMeta = getSlotMeta(timeSlot, subject, group.targetDuration, group.component);
+          if (!slotMeta) continue;
+
+          // Evaluate free status once per active day (5 checks instead of 17+)
+          const dayFree = {};
+          let freeCount = 0;
+          for (let di = 0; di < ACTIVE_DAYS.length; di++) {
+            const d = ACTIVE_DAYS[di];
+            const free = isSlotFree(room, professor, subject, section, d, timeSlot, group.targetDuration, group.component, slotMeta);
+            dayFree[d] = free;
+            if (free) freeCount++;
+          }
+          if (freeCount < count) continue;
+
+          const dayScoreCache = {};
+          const getDayScore = (d) => {
+            if (dayScoreCache[d] === undefined) {
+              dayScoreCache[d] = computeSingleDayScore(d, slotMeta, timeSlot, room, professor);
+            }
+            return dayScoreCache[d];
+          };
+          const scoreDays = (daysArr) => {
+            let s = profRoomBonus;
+            for (let i = 0; i < daysArr.length; i++) s += getDayScore(daysArr[i]);
+            return s;
+          };
+
+          // Try preferred partner day pairs for 2-meeting classes (Mon–Wed, Tue–Thu)
           if (count === 2) {
             for (const pair of PREFERRED_PAIRS) {
-              if (modeAllowsDay(pair[0]) && modeAllowsDay(pair[1]) && isFree(pair[0]) && isFree(pair[1])) {
-                const score = scorePlacement(pair, timeSlot, room, professor);
+              if (dayFree[pair[0]] && dayFree[pair[1]]) {
+                const score = scoreDays(pair) + 110;
                 validPlacements.push({ type: 'pair', days: pair, timeSlot, room, professor, score });
               }
             }
@@ -515,22 +667,48 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
             const triple = scheduleMode === 'fourDay'
               ? ['Monday', 'Wednesday', 'Thursday']
               : ['Monday', 'Wednesday', 'Friday'];
-            if (triple.every(d => modeAllowsDay(d) && isFree(d))) {
-              const score = scorePlacement(triple, timeSlot, room, professor);
+            if (triple.every(d => dayFree[d])) {
+              const score = scoreDays(triple) + 80;
               validPlacements.push({ type: 'triple', days: triple, timeSlot, room, professor, score });
             }
           }
 
-          // Any-day same-timeslot fallback
+          // Single-meeting placement & Friday overflow / fallback pairs when !usePairsOnly
           if (!usePairsOnly) {
-            const validDays = [];
-            for (const day of ACTIVE_DAYS) {
-              if (isFree(day)) validDays.push(day);
-              if (validDays.length === count) break;
-            }
-            if (validDays.length === count) {
-              const score = scorePlacement(validDays, timeSlot, room, professor);
-              validPlacements.push({ type: 'any', days: validDays, timeSlot, room, professor, score });
+            if (count === 1) {
+              for (const day of ACTIVE_DAYS) {
+                if (dayFree[day]) {
+                  const fridayBonus = (hasFridayInMode && day === 'Friday') ? 45 : 0;
+                  const score = scoreDays([day]) + fridayBonus;
+                  validPlacements.push({ type: 'single', days: [day], timeSlot, room, professor, score });
+                }
+              }
+            } else {
+              let addedFallbackPair = false;
+              if (count === 2) {
+                for (const { pair: fbPair, bonus } of fridayFallbackPairs) {
+                  if (dayFree[fbPair[0]] && dayFree[fbPair[1]]) {
+                    const score = scoreDays(fbPair) + bonus;
+                    validPlacements.push({ type: 'fallback-pair', days: fbPair, timeSlot, room, professor, score });
+                    addedFallbackPair = true;
+                  }
+                }
+              }
+              if (!addedFallbackPair) {
+                // Prioritize Friday first when assembling non-standard day combinations
+                const orderedAnyDays = hasFridayInMode
+                  ? ['Friday', ...ACTIVE_DAYS.filter(d => d !== 'Friday')]
+                  : ACTIVE_DAYS;
+                const validDays = [];
+                for (const day of orderedAnyDays) {
+                  if (dayFree[day]) validDays.push(day);
+                  if (validDays.length === count) break;
+                }
+                if (validDays.length === count) {
+                  const score = scoreDays(validDays) - 20;
+                  validPlacements.push({ type: 'any', days: validDays, timeSlot, room, professor, score });
+                }
+              }
             }
           }
         }
@@ -539,20 +717,20 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
 
     // Execute best placement if any found
     if (validPlacements.length > 0) {
-      // Sort descending by score
       validPlacements.sort((a, b) => b.score - a.score);
 
       for (const placement of validPlacements) {
         let allOk = true;
         const writes = [];
+        const placementHours = placement.hours || group.targetDuration;
         for (const d of placement.days) {
-          const sc = { room: placement.room, professor: placement.professor, subject, section, day: d, timeSlot: placement.timeSlot, hours: group.targetDuration, component: group.component };
+          const sc = { room: placement.room, professor: placement.professor, subject, section, day: d, timeSlot: placement.timeSlot, hours: placementHours, component: group.component };
           const w = await wrappedAddSchedule(sc);
           if (w?.ok === false) { allOk = false; break; }
           writes.push(sc);
         }
         if (allOk) {
-          temp.push(...writes);
+          addTempMany(writes);
           results.push(...writes);
           return { success: true };
         }
@@ -561,9 +739,10 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
 
     // FLEXIBLE TIME SLOT FALLBACK
     // Each meeting can use a DIFFERENT time slot on different days.
-    if (validPlacements.length === 0 && !usePairsOnly && count >= 2) {
+    if (allowFlexFallback && validPlacements.length === 0 && !usePairsOnly && count >= 2) {
       for (const professor of profPool) {
-        const profSchedules = temp.filter((s) => String(s.professor?.id) === String(professor.id));
+        const profIdStr = String(professor.id);
+        const profSchedules = temp.filter((s) => String(s.professor?.id) === profIdStr);
         const profCurrentLoad = computeProfessorWorkloadUnits(profSchedules);
         const compKey = group.component || (subject?.hasLecLab ? 'full' : 'std');
         const alreadyHasGroup = profSchedules.some(
@@ -602,15 +781,20 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
             if (!isProfessorAllowedInRoom(room, professor, subject, section, rooms)) continue;
             for (const ts of ACTIVE_TIME_SLOTS) {
               if (signal?.aborted) return { success: false };
-              if (isLunchSlot(ts)) continue;
-              const si = getTimeSlotIndex(ts, scheduleMode);
-              if (si < 0 || slotsNeededFromIndex(si, group.targetDuration || subject?.hoursPerMeeting, scheduleMode) === 0) continue;
-              for (const day of ACTIVE_DAYS) {
+              const slotMeta = getSlotMeta(ts, subject, group.targetDuration, group.component);
+              if (!slotMeta) continue;
+              const firstUsedDay = usedDays.size === 1 ? Array.from(usedDays)[0] : null;
+              const partnerTargets = firstUsedDay
+                ? resolveToDayPair(firstUsedDay, scheduleMode).filter(d => d !== firstUsedDay && ACTIVE_DAYS.includes(d))
+                : [];
+              const fridayTargets = hasFridayInMode ? ['Friday'] : [];
+              const orderedFlexDays = [...new Set([...partnerTargets, ...fridayTargets, ...ACTIVE_DAYS])];
+              for (const day of orderedFlexDays) {
                 if (usedDays.has(day)) continue;
-                if (isSlotFree(room, professor, subject, section, day, ts, group.targetDuration, group.component)) {
+                if (isSlotFree(room, professor, subject, section, day, ts, group.targetDuration, group.component, slotMeta)) {
                   const meeting = { room, professor, subject, section, day, timeSlot: ts, hours: group.targetDuration, component: group.component };
                   placedMeetings.push(meeting);
-                  temp.push(meeting);
+                  addTemp(meeting);
                   usedDays.add(day);
                   placed = true;
                   break;
@@ -624,15 +808,14 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
 
         if (placedMeetings.length === count) {
           for (const pm of placedMeetings) {
-            const idx = temp.indexOf(pm);
-            if (idx !== -1) temp.splice(idx, 1);
+            removeTemp(pm);
           }
 
           let allOk = true;
           for (const sc of placedMeetings) {
             const w = await wrappedAddSchedule(sc);
             if (w?.ok === false) { allOk = false; break; }
-            temp.push(sc);
+            addTemp(sc);
           }
           if (allOk) {
             results.push(...placedMeetings);
@@ -640,14 +823,17 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
           }
         }
         for (const pm of placedMeetings) {
-          const idx = temp.indexOf(pm);
-          if (idx !== -1) temp.splice(idx, 1);
+          removeTemp(pm);
         }
       }
     }
 
+    if (!includeDiagnostics) {
+      return { success: false };
+    }
+
     // =========================================================================
-    // POST-FAILURE DIAGNOSTICS (Only runs when placement fails)
+    // POST-FAILURE DIAGNOSTICS (Only runs when final Pass 3 placement fails)
     // =========================================================================
     const evaluatedProfessors = profPool.map((p) => {
       const pScheds = temp.filter((s) => String(s.professor?.id) === String(p.id));
@@ -860,7 +1046,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     const groupKey = getGroupKey(group);
     const tiers = fixedRoom ? { tier1: [fixedRoom], tier2: [], tier3: [] } : getEligibleRooms(rooms, group.subject, group.section, constraints, group.component);
     if (tiers.tier1.length > 0) {
-      const placed = await tryPlaceGroup(group, tiers.tier1, group.count === 2);
+      const placed = await tryPlaceGroup(group, tiers.tier1, group.count === 2, { includeDiagnostics: false });
       if (placed?.success) placedKeys.add(groupKey);
     }
     await reportProgress(1, i, allGroups.length);
@@ -876,7 +1062,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     const tiers = fixedRoom ? { tier1: [fixedRoom], tier2: [], tier3: [] } : getEligibleRooms(rooms, group.subject, group.section, constraints, group.component);
     const pool = [...tiers.tier1, ...tiers.tier2];
     if (pool.length > 0) {
-      const placed = await tryPlaceGroup(group, pool, false);
+      const placed = await tryPlaceGroup(group, pool, false, { includeDiagnostics: false });
       if (placed?.success) placedKeys.add(groupKey);
     }
     await reportProgress(2, i, remainingAfterPass1.length);
@@ -891,11 +1077,10 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     const groupKey = getGroupKey(group);
     const tiers = fixedRoom ? { tier1: [fixedRoom], tier2: [], tier3: [] } : getEligibleRooms(rooms, group.subject, group.section, constraints, group.component);
     const pool = [...tiers.tier1, ...tiers.tier2, ...tiers.tier3];
-    const placed = await tryPlaceGroup(group, pool, false);
+    const placed = await tryPlaceGroup(group, pool, false, { includeDiagnostics: true });
     if (placed?.success) {
       placedKeys.add(groupKey);
     } else {
-      // Record unscheduled errors in full/section/faculty modes (and in room mode if no classes fit at all)
       if (!constraints?.fixedRoom) {
         const reason = placed?.reason || 'No open time slot found for any available faculty and room.';
         unscheduled.push({
@@ -911,9 +1096,6 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
   }
 
   // PASS 3.25 - UNIT-BLOCKED RETRY
-  // Re-attempt groups that failed due to "max units reached". Other
-  // placements may have gone to different professors, freeing capacity
-  // for professors who were previously at-max.
   const unitBlockedRetry = allGroups.filter((g) => {
     const gk = getGroupKey(g);
     if (placedKeys.has(gk)) return false;
@@ -932,77 +1114,82 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
       if (placedKeys.has(groupKey)) continue;
       const tiers = fixedRoom ? { tier1: [fixedRoom], tier2: [], tier3: [] } : getEligibleRooms(rooms, group.subject, group.section, constraints, group.component);
       const pool = [...tiers.tier1, ...tiers.tier2, ...tiers.tier3];
-      const placed = await tryPlaceGroup(group, pool, false);
+      const placed = await tryPlaceGroup(group, pool, false, { includeDiagnostics: false, allowFlexFallback: false });
       if (placed?.success) {
         placedKeys.add(groupKey);
-        // Remove from unscheduled list since it's now placed
         const uIdx = unscheduled.findIndex(
           (u) => u.subject?.id === group.subject?.id && u.section?.id === group.section?.id && (!group.component || u.component === group.component)
         );
         if (uIdx !== -1) unscheduled.splice(uIdx, 1);
-        console.log(`[AutoScheduler] Unit-blocked retry success: ${group.subject?.code} (${group.section?.name})`);
       }
+      await reportProgress(3, i, unitBlockedRetry.length, [0.80, 0.83], 'Step 3: Rechecking faculty load availability...');
     }
   }
 
-  // PASS 3.5 - BUMP-AND-RETRY
-  // For each unscheduled group, try to displace a less-constrained
-  // already-placed class and re-schedule it elsewhere.
-  let pass35Round = 0;
-  const maxPass35Rounds = 2;
-  while (pass35Round < maxPass35Rounds) {
-    pass35Round++;
-    const stillUnscheduled = allGroups.filter((g) => !placedKeys.has(getGroupKey(g)));
-    if (stillUnscheduled.length === 0 || stillUnscheduled.length >= allGroups.length) break;
+  // PASS 3.5 - BUMP-AND-RETRY (Bounded & capacity-aware so it completes in milliseconds)
+  const stillUnscheduled = allGroups.filter((g) => !placedKeys.has(getGroupKey(g)));
+  if (stillUnscheduled.length > 0 && stillUnscheduled.length < allGroups.length) {
+    if (onStatus) onStatus('Optimizing remaining class placements...');
+    let anyBumpSucceeded = false;
+    console.log(`[AutoScheduler] Pass 3.5 (Bump-Retry): ${stillUnscheduled.length} groups to retry`);
 
-    let anyBumpSucceededInRound = false;
-    console.log(`[AutoScheduler] Pass 3.5 (Bump-Retry, Round ${pass35Round}): ${stillUnscheduled.length} groups to retry`);
     for (let ui = 0; ui < stillUnscheduled.length; ui++) {
       if (signal?.aborted) return { results, unscheduled, error: 'Cancelled by user.' };
       const unschedGroup = stillUnscheduled[ui];
       const unschedKey = getGroupKey(unschedGroup);
-      if (placedKeys.has(unschedKey)) continue; // Already resolved by a prior bump
+      if (placedKeys.has(unschedKey)) continue;
 
       const unschedRoomPool = fixedRoom ? [fixedRoom] : getEligibleRooms(rooms, unschedGroup.subject, unschedGroup.section, constraints, unschedGroup.component).flat;
-      if (unschedRoomPool.length === 0) continue;
+      if (unschedRoomPool.length === 0) {
+        await reportProgress(3, ui, stillUnscheduled.length, [0.83, 0.90], 'Step 3: Relocating & optimizing remaining classes...');
+        continue;
+      }
 
       const rawProfPool = fixedProfessor ? [fixedProfessor] : getEligibleProfs(professors, unschedGroup.subject, unschedGroup.section, constraints);
+      if (rawProfPool.length === 0) {
+        await reportProgress(3, ui, stillUnscheduled.length, [0.83, 0.90], 'Step 3: Relocating & optimizing remaining classes...');
+        continue;
+      }
 
-      // Find placed classes that occupy slots this group might need:
-      // 1. Same section classes (moving them frees Section's time to meet an available professor)
-      // 2. Same professor classes (moving them frees Professor's time to teach this section)
-      // 3. Same room classes (moving them frees Room space)
-      // Deduplicate by subject+section+component so we bump entire groups, not individual meetings
+      const neededUnits = getSubjectComponentUnits(unschedGroup.subject, unschedGroup.component);
+      const hasProfWithUnitHeadroom = rawProfPool.some((p) => getProfRemainingCapacity(p) >= neededUnits - 0.01);
+
       const seenBumpKeys = new Set();
       const candidateBumps = [];
       for (const placed of results) {
-        // Skip self
         if (String(placed.subject?.id) === String(unschedGroup.subject?.id) &&
             String(placed.section?.id) === String(unschedGroup.section?.id) &&
             (!unschedGroup.component || placed.component === unschedGroup.component)) {
           continue;
         }
 
-        // Don't bump PE or FoodLab subjects - they're heavily constrained (single gym/stage/kitchen facility)
         const placedCode = (placed.subject?.code || '').toUpperCase();
-        if (placedCode.startsWith('PE')) continue;
-        if (placed.subject?.isFoodLab) continue;
+        if (placedCode.startsWith('PE') || placed.subject?.isFoodLab) continue;
 
         const isSecMatch = unschedGroup.section?.id && String(placed.section?.id) === String(unschedGroup.section?.id);
         const isProfMatch = placed.professor?.id && rawProfPool.some((p) => String(p.id) === String(placed.professor?.id));
         const isRoomMatch = placed.room?.id && unschedRoomPool.some((r) => String(r.id) === String(placed.room?.id));
 
-        if (!isSecMatch && !isProfMatch && !isRoomMatch) continue;
+        // If ALL eligible professors for unschedGroup are at MAX_UNITS, moving a different professor's class
+        // can never free unit capacity — only consider bumping a class taught by an eligible professor
+        // where another professor has capacity to take over that bumped class.
+        if (!hasProfWithUnitHeadroom) {
+          if (!isProfMatch) continue;
+          const bumpAltProfs = fixedProfessor
+            ? []
+            : getEligibleProfs(professors, placed.subject, placed.section, constraints).filter(
+                (p) => String(p.id) !== String(placed.professor?.id) &&
+                  getProfRemainingCapacity(p) >= getSubjectComponentUnits(placed.subject, placed.component) - 0.01
+              );
+          if (bumpAltProfs.length === 0) continue;
+        } else if (!isSecMatch && !isProfMatch && !isRoomMatch) {
+          continue;
+        }
 
-        // Deduplicate: only add one candidate per subject+section+component group
         const bumpGroupKey = getGroupKey(placed);
         if (seenBumpKeys.has(bumpGroupKey)) continue;
         seenBumpKeys.add(bumpGroupKey);
 
-        // Priority ranking:
-        // Priority 3: Matches both Section and Professor (direct cross-conflict)
-        // Priority 2: Matches Section (frees section's free periods) or Faculty (frees faculty)
-        // Priority 1: Matches Room only
         let priority = 1;
         if (isSecMatch && isProfMatch) priority = 3;
         else if (isSecMatch || isProfMatch) priority = 2;
@@ -1010,29 +1197,22 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
         const bumpTiers = fixedRoom ? { flat: [fixedRoom] } : getEligibleRooms(rooms, placed.subject, placed.section, constraints, placed.component);
         const eligibleRoomCount = bumpTiers.flat?.length || 0;
 
-        candidateBumps.push({
-          placed,
-          priority,
-          eligibleRoomCount
-        });
+        candidateBumps.push({ placed, priority, eligibleRoomCount });
       }
 
-      // Sort candidates:
-      // High priority first (section/faculty blockers causing "professor busy during free periods" errors),
-      // then classes with more alternative rooms (easiest to relocate).
       candidateBumps.sort((a, b) => {
         if (b.priority !== a.priority) return b.priority - a.priority;
         return b.eligibleRoomCount - a.eligibleRoomCount;
       });
 
-      // Try bumping candidates (try up to 30 to thoroughly search viable relocations)
-      for (let bi = 0; bi < Math.min(candidateBumps.length, 30); bi++) {
+      // Test top 8 highest-priority candidates without multi-timeslot O(N^3) flex fallback
+      const maxBumpCandidates = Math.min(candidateBumps.length, 8);
+      for (let bi = 0; bi < maxBumpCandidates; bi++) {
         if (signal?.aborted) return { results, unscheduled, error: 'Cancelled by user.' };
         const bumpTarget = candidateBumps[bi].placed;
         const bumpSubjectId = String(bumpTarget.subject?.id);
         const bumpSectionId = String(bumpTarget.section?.id);
 
-        // Find ALL meetings for this bumped subject+section group
         const bumpedMeetings = results.filter((s) =>
           String(s.subject?.id) === bumpSubjectId &&
           String(s.section?.id) === bumpSectionId &&
@@ -1040,21 +1220,19 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
         );
         if (bumpedMeetings.length === 0) continue;
 
-        // Temporarily remove ALL bumped meetings from temp and results
         for (const bm of bumpedMeetings) {
-          const tIdx = temp.indexOf(bm);
-          if (tIdx !== -1) temp.splice(tIdx, 1);
+          removeTemp(bm);
           const rIdx = results.indexOf(bm);
           if (rIdx !== -1) results.splice(rIdx, 1);
         }
 
-        // Snapshot results length to track what tryPlaceGroup adds for unschedGroup
         const resultsLenBefore = results.length;
 
-        // Try to place the unscheduled group now
-        const retryPlaced = await tryPlaceGroup(unschedGroup, unschedRoomPool, false);
+        const retryPlaced = await tryPlaceGroup(unschedGroup, unschedRoomPool, false, {
+          includeDiagnostics: false,
+          allowFlexFallback: false
+        });
         if (retryPlaced?.success) {
-          // Now try to re-place the bumped class with its ACTUAL meeting count & metadata
           const bumpedOrigGroup = allGroups.find((g) =>
             String(g.subject?.id) === bumpSubjectId &&
             String(g.section?.id) === bumpSectionId &&
@@ -1072,10 +1250,12 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
             ? { tier1: [fixedRoom], tier2: [], tier3: [] }
             : getEligibleRooms(rooms, bumpTarget.subject, bumpTarget.section, constraints, bumpTarget.component);
           const bumpedPool = [...bumpedTiers.tier1, ...bumpedTiers.tier2, ...bumpedTiers.tier3];
-          const rePlaced = await tryPlaceGroup(bumpedGroup, bumpedPool, false);
+          const rePlaced = await tryPlaceGroup(bumpedGroup, bumpedPool, false, {
+            includeDiagnostics: false,
+            allowFlexFallback: false
+          });
 
           if (rePlaced?.success) {
-            // Both placed! Remove from unscheduled list
             placedKeys.add(unschedKey);
             const uIdx = unscheduled.findIndex(
               (u) =>
@@ -1084,51 +1264,48 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
                 (!unschedGroup.component || u.component === unschedGroup.component)
             );
             if (uIdx !== -1) unscheduled.splice(uIdx, 1);
-            anyBumpSucceededInRound = true;
+            anyBumpSucceeded = true;
             console.log(`[AutoScheduler] Bump success: displaced ${bumpTarget.subject?.code} to make room for ${unschedGroup.subject?.code}`);
             break;
           } else {
-            // Re-placing bumped class failed - rollback: remove entries added for unschedGroup
             const addedForUnsched = results.splice(resultsLenBefore);
             for (const added of addedForUnsched) {
-              const ti = temp.indexOf(added);
-              if (ti !== -1) temp.splice(ti, 1);
+              removeTemp(added);
             }
-            // Restore the bump target meetings
-            temp.push(...bumpedMeetings);
+            addTempMany(bumpedMeetings);
             results.push(...bumpedMeetings);
           }
         } else {
-          // Couldn't place even after bump - restore bump target meetings
-          temp.push(...bumpedMeetings);
+          addTempMany(bumpedMeetings);
           results.push(...bumpedMeetings);
         }
       }
-    }
-    if (!anyBumpSucceededInRound) break;
-  }
 
-  // PASS 3.75 - POST-BUMP RETRY
-  // After bumps may have rearranged classes, re-attempt unscheduled groups
-  // with all rooms. Previously-full slot combos may now be free.
-  const postBumpRemaining = allGroups.filter((g) => !placedKeys.has(getGroupKey(g)));
-  if (postBumpRemaining.length > 0) {
-    console.log(`[AutoScheduler] Pass 3.75 (Post-Bump Retry): ${postBumpRemaining.length} groups to retry`);
-    for (let i = 0; i < postBumpRemaining.length; i++) {
-      if (signal?.aborted) return { results, unscheduled, error: 'Cancelled by user.' };
-      const group = postBumpRemaining[i];
-      const groupKey = getGroupKey(group);
-      if (placedKeys.has(groupKey)) continue;
-      const tiers = fixedRoom ? { tier1: [fixedRoom], tier2: [], tier3: [] } : getEligibleRooms(rooms, group.subject, group.section, constraints, group.component);
-      const pool = [...tiers.tier1, ...tiers.tier2, ...tiers.tier3];
-      const placed = await tryPlaceGroup(group, pool, false);
-      if (placed?.success) {
-        placedKeys.add(groupKey);
-        const uIdx = unscheduled.findIndex(
-          (u) => u.subject?.id === group.subject?.id && u.section?.id === group.section?.id && (!group.component || u.component === group.component)
-        );
-        if (uIdx !== -1) unscheduled.splice(uIdx, 1);
-        console.log(`[AutoScheduler] Post-bump retry success: ${group.subject?.code} (${group.section?.name})`);
+      await reportProgress(3, ui, stillUnscheduled.length, [0.83, 0.90], 'Step 3: Relocating & optimizing remaining classes...');
+    }
+
+    // PASS 3.75 - POST-BUMP RETRY (Only runs if at least one bump rearranged slots)
+    if (anyBumpSucceeded) {
+      const postBumpRemaining = allGroups.filter((g) => !placedKeys.has(getGroupKey(g)));
+      if (postBumpRemaining.length > 0) {
+        console.log(`[AutoScheduler] Pass 3.75 (Post-Bump Retry): ${postBumpRemaining.length} groups to retry`);
+        for (let i = 0; i < postBumpRemaining.length; i++) {
+          if (signal?.aborted) return { results, unscheduled, error: 'Cancelled by user.' };
+          const group = postBumpRemaining[i];
+          const groupKey = getGroupKey(group);
+          if (placedKeys.has(groupKey)) continue;
+          const tiers = fixedRoom ? { tier1: [fixedRoom], tier2: [], tier3: [] } : getEligibleRooms(rooms, group.subject, group.section, constraints, group.component);
+          const pool = [...tiers.tier1, ...tiers.tier2, ...tiers.tier3];
+          const placed = await tryPlaceGroup(group, pool, false, { includeDiagnostics: false, allowFlexFallback: false });
+          if (placed?.success) {
+            placedKeys.add(groupKey);
+            const uIdx = unscheduled.findIndex(
+              (u) => u.subject?.id === group.subject?.id && u.section?.id === group.section?.id && (!group.component || u.component === group.component)
+            );
+            if (uIdx !== -1) unscheduled.splice(uIdx, 1);
+          }
+          await reportProgress(3, i, postBumpRemaining.length, [0.90, 0.92], 'Step 3: Finalizing open slot placements...');
+        }
       }
     }
   }
@@ -1137,12 +1314,16 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
   const remainingAfterPass3 = allGroups.filter((g) => !placedKeys.has(getGroupKey(g)));
   if (constraints?.aiAssisted && remainingAfterPass3.length > 0) {
     console.log(`[AutoScheduler] Pass 4 (AI Resolution): Attempting to resolve ${remainingAfterPass3.length} unscheduled groups`);
-    await reportProgress(4, 0, remainingAfterPass3.length);
+    if (onStatus) onStatus('Resolving remaining conflicts...');
+    await reportProgress(4, 0, Math.max(remainingAfterPass3.length, 2), [0.92, 0.95], 'Step 4: Resolving remaining conflicts...');
     const aiResolutions = await resolveUnscheduledClasses(
       remainingAfterPass3,
       { ...context, activeSchedules: temp },
-      constraints
+      constraints,
+      { signal }
     );
+
+    if (signal?.aborted) return { results, unscheduled, error: 'Cancelled by user.' };
 
     if (aiResolutions && aiResolutions.length > 0) {
       for (let i = 0; i < aiResolutions.length; i++) {
@@ -1159,7 +1340,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
         if (!room || !professor || !timeSlot || !day) continue;
         if (!ACTIVE_DAYS.includes(day)) continue;
 
-        // Enforce specialization, room rules, lab requirements, and professor maxUnits
+        // Enforce specialization, room rules, lab requirements, and professor maxUnits (allowing +3 AI override)
         if (!professorMatchesSubject(professor, group.subject)) continue;
         if (!isRoomAllowedFor(room, group.subject, group.section)) continue;
         if (!isProfessorAllowedInRoom(room, professor, group.subject, group.section, rooms)) continue;
@@ -1167,24 +1348,40 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
           if (group.subject?.requiredLab && group.component !== 'Lecture' && !room.hasComputers) continue;
           if (group.subject?.isFoodLab && group.component !== 'Lecture' && !room.isFoodLab) continue;
         }
-        if (getProfRemainingCapacity(professor) < getSubjectComponentUnits(group.subject, group.component) - 0.01) {
+        if (getProfRemainingCapacity(professor) + 3 < getSubjectComponentUnits(group.subject, group.component) - 0.01) {
           continue;
         }
 
-        // Try to place all required meetings for this group starting from the AI suggestion
+        // Try to place all required meetings for this group starting from the AI suggestion (preferring partner days Mon–Wed / Tue–Thu, then Friday overflow)
         const neededCount = group.count || 1;
-        const candidateDays = [day];
+        const baseHours = Number(group.targetDuration) || Number(group.subject?.hoursPerMeeting) || 1.5;
+        let sessionHours = baseHours;
+        let candidateDays = [day];
+
+        if (!isSlotFree(room, professor, group.subject, group.section, day, timeSlot, baseHours, group.component)) continue;
+
         if (neededCount > 1) {
-          for (const d of ACTIVE_DAYS) {
-            if (d !== day && isSlotFree(room, professor, group.subject, group.section, d, timeSlot, group.targetDuration, group.component)) {
+          const partnerDays = resolveToDayPair(day, scheduleMode).filter(d => d !== day && ACTIVE_DAYS.includes(d));
+          const fridayOpt = (scheduleMode !== 'fourDay' && ACTIVE_DAYS.includes('Friday') && day !== 'Friday') ? ['Friday'] : [];
+          const orderedAiDays = [...new Set([...partnerDays, ...fridayOpt, ...ACTIVE_DAYS.filter(d => d !== day)])];
+          for (const d of orderedAiDays) {
+            if (isSlotFree(room, professor, group.subject, group.section, d, timeSlot, baseHours, group.component)) {
               candidateDays.push(d);
               if (candidateDays.length === neededCount) break;
             }
           }
+
+          // If no second day is free to pair, fall back to a consolidated full block on Friday when available
+          if (candidateDays.length < neededCount && scheduleMode !== 'fourDay' && ACTIVE_DAYS.includes('Friday')) {
+            const consolidatedHours = neededCount * baseHours;
+            if (consolidatedHours <= 5.0 && isSlotFree(room, professor, group.subject, group.section, 'Friday', timeSlot, consolidatedHours, group.component)) {
+              candidateDays = ['Friday'];
+              sessionHours = consolidatedHours;
+            }
+          }
         }
 
-        if (candidateDays.length < neededCount) continue;
-        if (!isSlotFree(room, professor, group.subject, group.section, day, timeSlot, group.targetDuration, group.component)) continue;
+        if (candidateDays.length < neededCount && sessionHours === baseHours) continue;
 
         const placedBatch = [];
         let allAiOk = true;
@@ -1197,7 +1394,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
             day: d,
             timeSlot,
             prescriptionNote: res.prescriptionNote,
-            hours: group.targetDuration,
+            hours: sessionHours,
             component: group.component
           };
           const w = await addScheduleFn(sc);
@@ -1208,8 +1405,8 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
           placedBatch.push(sc);
         }
 
-        if (allAiOk && placedBatch.length === neededCount) {
-          temp.push(...placedBatch);
+        if (allAiOk && placedBatch.length === candidateDays.length && placedBatch.length > 0) {
+          addTempMany(placedBatch);
           results.push(...placedBatch);
           placedKeys.add(getGroupKey(group));
 
@@ -1223,7 +1420,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
             unscheduled.splice(uIdx, 1);
           }
         }
-        await reportProgress(4, i, aiResolutions.length);
+        await reportProgress(4, i, aiResolutions.length, [0.95, 1.0], 'Step 4: Applying resolved schedules...');
       }
     }
   }

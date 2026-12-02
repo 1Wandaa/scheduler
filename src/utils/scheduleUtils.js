@@ -386,27 +386,35 @@ export function validateTimeSlotAgainstTimetable(timeStr, hours = 1.5, scheduleM
 
 export function entitiesMatch(a, b) {
   if (!a || !b) return false;
+  if (a === b) return true;
+
+  // Fast path: when both are objects with non-empty IDs, compare IDs without Set allocations
+  if (typeof a === 'object' && typeof b === 'object') {
+    const idA = a.id != null ? String(a.id).trim() : '';
+    const idB = b.id != null ? String(b.id).trim() : '';
+    if (idA && idB && idA.toLowerCase() === idB.toLowerCase()) return true;
+  }
 
   const getKeys = (item) => {
-    const keys = new Set();
+    const keys = [];
     if (typeof item === 'string' || typeof item === 'number') {
       const s = String(item).trim();
-      if (s) keys.add(s.toLowerCase());
+      if (s) keys.push(s.toLowerCase());
     } else if (typeof item === 'object' && item) {
-      if (item.id && String(item.id).trim()) keys.add(String(item.id).trim().toLowerCase());
-      if (item.name && String(item.name).trim()) keys.add(String(item.name).trim().toLowerCase());
-      if (item.code && String(item.code).trim()) keys.add(String(item.code).trim().toLowerCase());
+      if (item.id && String(item.id).trim()) keys.push(String(item.id).trim().toLowerCase());
+      if (item.name && String(item.name).trim()) keys.push(String(item.name).trim().toLowerCase());
+      if (item.code && String(item.code).trim()) keys.push(String(item.code).trim().toLowerCase());
     }
     return keys;
   };
 
   const keysA = getKeys(a);
+  if (keysA.length === 0) return false;
   const keysB = getKeys(b);
+  if (keysB.length === 0) return false;
 
-  if (keysA.size === 0 || keysB.size === 0) return false;
-
-  for (const k of keysA) {
-    if (keysB.has(k)) return true;
+  for (let i = 0; i < keysA.length; i++) {
+    if (keysB.includes(keysA[i])) return true;
   }
   return false;
 }
@@ -590,10 +598,14 @@ export function normalizeDay(day) {
 export function schedulesOverlap(a, b, scheduleMode) {
   if (!a || !b) return false;
 
-  const daysA = Array.isArray(a.day) ? a.day.map(normalizeDay).filter(Boolean) : (a.day ? [normalizeDay(a.day)] : []);
-  const daysB = Array.isArray(b.day) ? b.day.map(normalizeDay).filter(Boolean) : (b.day ? [normalizeDay(b.day)] : []);
-  const sharesDay = daysA.some(dA => daysB.includes(dA));
-  if (!sharesDay) return false;
+  if (typeof a.day === 'string' && typeof b.day === 'string') {
+    if (normalizeDay(a.day) !== normalizeDay(b.day)) return false;
+  } else {
+    const daysA = Array.isArray(a.day) ? a.day.map(normalizeDay).filter(Boolean) : (a.day ? [normalizeDay(a.day)] : []);
+    const daysB = Array.isArray(b.day) ? b.day.map(normalizeDay).filter(Boolean) : (b.day ? [normalizeDay(b.day)] : []);
+    const sharesDay = daysA.some(dA => daysB.includes(dA));
+    if (!sharesDay) return false;
+  }
 
   const entityOverlap = entitiesMatch(a.room, b.room) ||
     entitiesMatch(a.professor, b.professor) ||
@@ -974,23 +986,18 @@ export function getEligibleRoomsTiered(rooms, subject, section) {
  * Find conflict-free alternative slots when a candidate placement has conflicts.
  */
 /**
- * Standard 2-day pairs for academic schedules (e.g., Mon/Thu, Tue/Fri).
+ * Standard 2-day partner pairs for academic schedules (Mon/Wed, Tue/Thu).
  */
-export function getStandardDayPairs(scheduleMode = 'standard') {
-  if (scheduleMode === 'fourDay') {
-    return [
-      ['Monday', 'Wednesday'],
-      ['Tuesday', 'Thursday']
-    ];
-  }
+export function getStandardDayPairs() {
   return [
-    ['Monday', 'Thursday'],
-    ['Tuesday', 'Friday']
+    ['Monday', 'Wednesday'],
+    ['Tuesday', 'Thursday']
   ];
 }
 
 /**
  * Resolve any day or array of days to its canonical 2-day academic pair.
+ * Unpaired days (e.g., Friday) resolve to themselves without forcing an arbitrary second day.
  */
 export function resolveToDayPair(daysInput, scheduleMode = 'standard') {
   const pairs = getStandardDayPairs(scheduleMode);
@@ -999,15 +1006,14 @@ export function resolveToDayPair(daysInput, scheduleMode = 'standard') {
     : (daysInput ? [normalizeDay(daysInput)] : []);
 
   if (rawList.length === 0) {
-    return pairs[0];
+    return [...pairs[0]];
   }
   for (const pair of pairs) {
     if (rawList.some(d => pair.includes(d))) {
-      return pair;
+      return [...pair];
     }
   }
-  if (rawList.length >= 2) return rawList.slice(0, 2);
-  return [rawList[0], pairs[0][1]];
+  return [...new Set(rawList)];
 }
 
 /**
@@ -1215,7 +1221,7 @@ export function getProfessorWorkloadMap(professors, activeSchedules = []) {
 
 /**
  * Generate smart recommendations for conflict-free manual schedule placement.
- * Always suggests conflict-free 2-day pairs (e.g. Mon/Thu, Tue/Fri).
+ * Always suggests conflict-free 2-day pairs (e.g. Mon/Wed, Tue/Thu).
  */
 export function getSmartScheduleRecommendations({
   formData = {},
@@ -1282,7 +1288,13 @@ export function getSmartScheduleRecommendations({
       if (meetingsNeeded === 1) {
         subjectDayOptions = (scheduleMode === 'fourDay' ? FOUR_DAY_DAYS : DAYS).map(d => [d]);
       } else {
-        subjectDayOptions = scheduleMode === 'fourDay' ? PREFERRED_PAIRS_FOUR_DAY : PREFERRED_PAIRS_STANDARD;
+        const primaryPairs = getStandardDayPairs(scheduleMode);
+        const fallbackPairs = scheduleMode === 'fourDay' ? PREFERRED_PAIRS_FOUR_DAY : PREFERRED_PAIRS_STANDARD;
+        const seenPairs = new Set(primaryPairs.map(p => p.join('|')));
+        subjectDayOptions = [
+          ...primaryPairs,
+          ...fallbackPairs.filter(p => !seenPairs.has(p.join('|')))
+        ];
       }
     }
 
