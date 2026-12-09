@@ -11,7 +11,6 @@
 
 import { TIME_SLOTS, DAYS, getScheduleConfig, isLunchSlot, overlapsLunchBreak } from '../config/constants';
 import {
-  professorMatchesSubject,
   getEligibleProfessors,
   applyAIRanking,
   slotsNeededFromIndex,
@@ -26,8 +25,8 @@ import {
   getMeetingTimeLabel,
   getScheduleTimeRange,
   resolveToDayPair,
-  DEFAULT_MAX_UNITS,
-  getSubjectComponentUnits,
+  getProfessorMaxUnits,
+  getSubjectTotalUnits,
   computeProfessorWorkloadUnits,
 } from '../utils/scheduleUtils';
 import { resolveUnscheduledClasses } from '../utils/scheduleAI';
@@ -137,17 +136,17 @@ function buildAssignments(subjects, sections, activeSemester, filter) {
         }
         // Fallback: if both are 0, treat as a normal subject
         if (lecHours === 0 && labHours === 0) {
-          const credits = Number(subject.credits) || 3;
+          const weeklyHours = Number(subject.hoursPerWeek) || getSubjectTotalUnits(subject);
           const targetDuration = Number(subject.hoursPerMeeting) || 1.5;
-          const meetings = Math.max(1, Math.ceil(credits / targetDuration));
+          const meetings = Math.max(1, Math.ceil(weeklyHours / targetDuration));
           for (let i = 0; i < meetings; i++) {
             assignments.push({ subject, section, meetingIndex: i + 1, targetDuration });
           }
         }
       } else {
-        const credits = Number(subject.credits) || 3;
+        const weeklyHours = Number(subject.hoursPerWeek) || getSubjectTotalUnits(subject);
         const targetDuration = Number(subject.hoursPerMeeting) || 1.5;
-        const meetings = Math.max(1, Math.ceil(credits / targetDuration));
+        const meetings = Math.max(1, Math.ceil(weeklyHours / targetDuration));
         for (let i = 0; i < meetings; i++) {
           assignments.push({ subject, section, meetingIndex: i + 1, targetDuration });
         }
@@ -289,13 +288,55 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
   // Helper: canonical group key including Lec/Lab component
   const getGroupKey = (g) => `${g.section?.id || 'none'}_${g.subject?.id}${g.component ? `_${g.component}` : ''}`;
 
-  // Helper: compute a professor's remaining unit capacity from temp
-  const getProfRemainingCapacity = (professor) => {
+  // Helper: compute a professor's current/projected workload state from temp
+  const getProfLoadState = (professor, candSubject = null, candSection = null, candComponent = undefined) => {
     const profId = String(professor.id);
     const profSchedules = temp.filter((s) => String(s.professor?.id) === profId);
     const currentLoad = computeProfessorWorkloadUnits(profSchedules);
-    const maxUnits = Number(professor.maxUnits) || Number(professor.maxHours) || DEFAULT_MAX_UNITS;
-    return maxUnits - currentLoad;
+    const maxUnits = getProfessorMaxUnits(professor);
+    if (!candSubject) {
+      return {
+        profSchedules,
+        currentLoad,
+        projectedLoad: currentLoad,
+        neededUnits: 0,
+        maxUnits,
+        exceedsMax: currentLoad > maxUnits + 0.01,
+        teachesPartnerComponent: false,
+      };
+    }
+    const projectedLoad = computeProfessorWorkloadUnits([
+      ...profSchedules,
+      { subject: candSubject, section: candSection, component: candComponent },
+    ]);
+    const neededUnits = Math.max(0, Math.round((projectedLoad - currentLoad) * 100) / 100);
+    const exceedsMax = projectedLoad > maxUnits + 0.01;
+    const teachesPartnerComponent = Boolean(
+      candSubject?.hasLecLab &&
+        candComponent &&
+        profSchedules.some(
+          (s) =>
+            entitiesMatch(s.subject, candSubject) &&
+            entitiesMatch(s.section, candSection) &&
+            s.component &&
+            s.component !== candComponent
+        )
+    );
+    return {
+      profSchedules,
+      currentLoad,
+      projectedLoad,
+      neededUnits,
+      maxUnits,
+      exceedsMax,
+      teachesPartnerComponent,
+    };
+  };
+
+  // Helper: compute a professor's remaining unit capacity from temp
+  const getProfRemainingCapacity = (professor) => {
+    const { maxUnits, currentLoad } = getProfLoadState(professor);
+    return Math.round((maxUnits - currentLoad) * 100) / 100;
   };
 
   // Sort by constraint tightness: PE → Lab/FoodLab → fewest eligible rooms → fewest eligible profs → tightest capacity
@@ -417,6 +458,18 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
       rawProfPool = eligible.filter(p => String(p.id) === String(fixedProfessor.id));
     } else {
       rawProfPool = getEligibleProfs(professors, subject, section, constraints);
+      if (subject?.hasLecLab && group.component && rawProfPool.length > 1) {
+        const existingPartner = temp.find(
+          s =>
+            entitiesMatch(s.subject, subject) &&
+            entitiesMatch(s.section, section) &&
+            s.professor?.id &&
+            rawProfPool.some(p => String(p.id) === String(s.professor.id))
+        );
+        if (existingPartner) {
+          rawProfPool = rawProfPool.filter(p => String(p.id) === String(existingPartner.professor.id));
+        }
+      }
     }
 
     if (rawProfPool.length === 0) {
@@ -448,11 +501,14 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
       };
     }
 
-    // Sort professors by remaining capacity (most headroom first)
+    // Sort professors: keep split Lec/Lab components with the same professor first, then by remaining capacity
     const profPool = [...rawProfPool].sort((a, b) => {
-      const capA = getProfRemainingCapacity(a);
-      const capB = getProfRemainingCapacity(b);
-      return capB - capA;
+      const stateA = getProfLoadState(a, subject, section, group.component);
+      const stateB = getProfLoadState(b, subject, section, group.component);
+      if (stateA.teachesPartnerComponent !== stateB.teachesPartnerComponent) {
+        return stateA.teachesPartnerComponent ? -1 : 1;
+      }
+      return (stateB.maxUnits - stateB.currentLoad) - (stateA.maxUnits - stateA.currentLoad);
     });
 
     let profMaxUnitsReached = false;
@@ -556,20 +612,9 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
       if (signal?.aborted) return { success: false };
 
       const isStageLocked = isProfessorStageLocked(professor, rooms);
-      const profIdStr = String(professor.id);
-      const profSchedules = temp.filter((s) => String(s.professor?.id) === profIdStr);
-      const profCurrentLoad = computeProfessorWorkloadUnits(profSchedules);
-      const compKey = group.component || (subject?.hasLecLab ? 'full' : 'std');
-      const alreadyHasGroup = profSchedules.some(
-        (s) =>
-          String(s.subject?.id) === String(subject?.id) &&
-          String(s.section?.id) === String(section?.id) &&
-          (s.component || (s.subject?.hasLecLab ? 'full' : 'std')) === compKey
-      );
-      const subjectCredits = alreadyHasGroup ? 0 : getSubjectComponentUnits(subject, group.component);
-      const maxUnits = Number(professor.maxUnits) || Number(professor.maxHours) || DEFAULT_MAX_UNITS;
+      const loadState = getProfLoadState(professor, subject, section, group.component);
 
-      if (profCurrentLoad + subjectCredits > maxUnits + 0.01) {
+      if (loadState.exceedsMax) {
         profMaxUnitsReached = true;
         profMaxUnitsCount++;
         continue;
@@ -741,19 +786,8 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     // Each meeting can use a DIFFERENT time slot on different days.
     if (allowFlexFallback && validPlacements.length === 0 && !usePairsOnly && count >= 2) {
       for (const professor of profPool) {
-        const profIdStr = String(professor.id);
-        const profSchedules = temp.filter((s) => String(s.professor?.id) === profIdStr);
-        const profCurrentLoad = computeProfessorWorkloadUnits(profSchedules);
-        const compKey = group.component || (subject?.hasLecLab ? 'full' : 'std');
-        const alreadyHasGroup = profSchedules.some(
-          (s) =>
-            String(s.subject?.id) === String(subject?.id) &&
-            String(s.section?.id) === String(section?.id) &&
-            (s.component || (s.subject?.hasLecLab ? 'full' : 'std')) === compKey
-        );
-        const subjectCredits = alreadyHasGroup ? 0 : getSubjectComponentUnits(subject, group.component);
-        const maxUnits = Number(professor.maxUnits) || Number(professor.maxHours) || DEFAULT_MAX_UNITS;
-        if (profCurrentLoad + subjectCredits > maxUnits + 0.01) {
+        const flexLoadState = getProfLoadState(professor, subject, section, group.component);
+        if (flexLoadState.exceedsMax) {
           continue;
         }
 
@@ -836,11 +870,12 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     // POST-FAILURE DIAGNOSTICS (Only runs when final Pass 3 placement fails)
     // =========================================================================
     const evaluatedProfessors = profPool.map((p) => {
-      const pScheds = temp.filter((s) => String(s.professor?.id) === String(p.id));
-      const curLoad = computeProfessorWorkloadUnits(pScheds);
-      const maxU = Number(p.maxUnits) || Number(p.maxHours) || DEFAULT_MAX_UNITS;
-      const subCreds = getSubjectComponentUnits(subject, group.component);
-      const isMaxReached = curLoad + subCreds > maxU + 0.01;
+      const diagState = getProfLoadState(p, subject, section, group.component);
+      const pScheds = diagState.profSchedules;
+      const curLoad = diagState.currentLoad;
+      const maxU = diagState.maxUnits;
+      const subCreds = diagState.neededUnits;
+      const isMaxReached = diagState.exceedsMax;
 
       // Structured sample of classes this professor is currently teaching
       const sampleConflicts = pScheds.slice(0, 4).map((s) => {
@@ -1151,8 +1186,9 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
         continue;
       }
 
-      const neededUnits = getSubjectComponentUnits(unschedGroup.subject, unschedGroup.component);
-      const hasProfWithUnitHeadroom = rawProfPool.some((p) => getProfRemainingCapacity(p) >= neededUnits - 0.01);
+      const hasProfWithUnitHeadroom = rawProfPool.some(
+        (p) => !getProfLoadState(p, unschedGroup.subject, unschedGroup.section, unschedGroup.component).exceedsMax
+      );
 
       const seenBumpKeys = new Set();
       const candidateBumps = [];
@@ -1179,7 +1215,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
             ? []
             : getEligibleProfs(professors, placed.subject, placed.section, constraints).filter(
                 (p) => String(p.id) !== String(placed.professor?.id) &&
-                  getProfRemainingCapacity(p) >= getSubjectComponentUnits(placed.subject, placed.component) - 0.01
+                  !getProfLoadState(p, placed.subject, placed.section, placed.component).exceedsMax
               );
           if (bumpAltProfs.length === 0) continue;
         } else if (!isSecMatch && !isProfMatch && !isRoomMatch) {
@@ -1339,16 +1375,29 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
 
         if (!room || !professor || !timeSlot || !day) continue;
         if (!ACTIVE_DAYS.includes(day)) continue;
+        if (fixedRoom && String(room.id) !== String(fixedRoom.id)) continue;
+        if (fixedProfessor && String(professor.id) !== String(fixedProfessor.id)) continue;
 
-        // Enforce specialization, room rules, lab requirements, and professor maxUnits (allowing +3 AI override)
-        if (!professorMatchesSubject(professor, group.subject)) continue;
+        // Enforce section-aware professor eligibility, Lec/Lab instructor consistency, room rules, lab requirements, and hard maxUnits limit
+        const eligibleForAiGroup = getEligibleProfs(professors, group.subject, group.section, constraints);
+        if (!eligibleForAiGroup.some((p) => String(p.id) === String(professor.id))) continue;
+        if (group.subject?.hasLecLab && group.component) {
+          const existingAiPartner = temp.find(
+            (s) =>
+              entitiesMatch(s.subject, group.subject) &&
+              entitiesMatch(s.section, group.section) &&
+              s.professor?.id &&
+              eligibleForAiGroup.some((p) => String(p.id) === String(s.professor.id))
+          );
+          if (existingAiPartner && String(existingAiPartner.professor.id) !== String(professor.id)) continue;
+        }
         if (!isRoomAllowedFor(room, group.subject, group.section)) continue;
         if (!isProfessorAllowedInRoom(room, professor, group.subject, group.section, rooms)) continue;
         if (constraints?.respectLabs !== false) {
           if (group.subject?.requiredLab && group.component !== 'Lecture' && !room.hasComputers) continue;
           if (group.subject?.isFoodLab && group.component !== 'Lecture' && !room.isFoodLab) continue;
         }
-        if (getProfRemainingCapacity(professor) + 3 < getSubjectComponentUnits(group.subject, group.component) - 0.01) {
+        if (getProfLoadState(professor, group.subject, group.section, group.component).exceedsMax) {
           continue;
         }
 
@@ -1443,8 +1492,8 @@ export async function autoScheduleForSection(sectionId, context, constraints, ad
 }
 
 export async function autoScheduleForRoom(roomId, context, constraints, addScheduleFn, activeSemester, options) {
-  const { rooms, sections, subjects } = context;
-  const room = rooms.find((r) => r.id === roomId);
+  const { rooms, sections, subjects, professors } = context;
+  const room = rooms.find((r) => String(r.id) === String(roomId));
   if (!room) return { results: [], unscheduled: [], error: `Room "${roomId}" not found.` };
 
   const filter = (subject, section) => isRoomAllowedFor(room, subject, section);
@@ -1454,8 +1503,10 @@ export async function autoScheduleForRoom(roomId, context, constraints, addSched
     if (constraints?.respectLabs !== false) {
       const isLecComponent = a.component === 'Lecture';
       if (isLecComponent) {
-        // Lecture components of Lec/Lab subjects go to standard lecture rooms unless room is non-lab
-        return !room.hasComputers && !room.isFoodLab;
+        // Lecture components go to standard lecture rooms, OR lab rooms explicitly preferred by the eligible faculty (e.g. Room 203)
+        if (!room.hasComputers && !room.isFoodLab) return true;
+        const eligProfs = getEligibleProfessors(professors || [], a.subject, a.section);
+        return eligProfs.some((p) => professorPrefersRoom(p, room));
       }
       if (a.subject?.requiredLab && !room.hasComputers) return false;
       if (a.subject?.isFoodLab && !room.isFoodLab) return false;
@@ -1468,11 +1519,10 @@ export async function autoScheduleForRoom(roomId, context, constraints, addSched
 
 export async function autoScheduleForFaculty(professorId, context, constraints, addScheduleFn, activeSemester, options) {
   const { professors, sections, subjects } = context;
-  const professor = professors.find((p) => p.id === professorId);
+  const professor = professors.find((p) => String(p.id) === String(professorId));
   if (!professor) return { results: [], unscheduled: [], error: `Faculty "${professorId}" not found.` };
 
   const filter = (subject, section) => {
-    if (!professorMatchesSubject(professor, subject)) return false;
     const eligible = getEligibleProfessors(professors, subject, section);
     return eligible.some(p => String(p.id) === String(professor.id));
   };

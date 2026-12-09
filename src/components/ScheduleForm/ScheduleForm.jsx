@@ -16,7 +16,8 @@ import {
   validateTimeSlotAgainstTimetable,
   entitiesMatch,
   isRoomAllowedFor,
-  isProfessorAllowedInRoom
+  isProfessorAllowedInRoom,
+  getSubjectTotalUnits
 } from '../../utils/scheduleUtils';
 import CustomSelect from '../CustomSelect/CustomSelect';
 import '../../styles/SchedulerForm.css';
@@ -341,9 +342,7 @@ function ScheduleForm({ rooms, professors, subjects, sections, onSchedule, valid
       const validationSubject = subject ? { 
         ...subject, 
         hoursPerMeeting: currentHours,
-        credits: subject.hasLecLab 
-          ? (formData.component === 'Lecture' ? (Number(subject.lectureHours) || 2) : (Number(subject.labHours) || 3))
-          : (Number(subject.credits) || 3)
+        credits: getSubjectTotalUnits(subject)
       } : subject;
 
       const result = validator.validateAssignment(room, professor, validationSubject, section, day, enrichedTimeSlot, scheduleMode, currentHours, formData.component);
@@ -372,9 +371,7 @@ function ScheduleForm({ rooms, professors, subjects, sections, onSchedule, valid
         const validationSubject = subject ? { 
           ...subject, 
           hoursPerMeeting: currentHours,
-          credits: subject.hasLecLab 
-            ? (formData.component === 'Lecture' ? (Number(subject.lectureHours) || 2) : (Number(subject.labHours) || 3))
-            : (Number(subject.credits) || 3)
+          credits: getSubjectTotalUnits(subject)
         } : subject;
         const scheduleResult = validator.addSchedule(room, professor, validationSubject, section, sess.day, sess.timeSlotObj, currentHours, formData.component);
         if (scheduleResult.schedule) {

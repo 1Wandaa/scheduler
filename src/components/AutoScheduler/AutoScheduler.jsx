@@ -23,9 +23,10 @@ import { suggestProfessorMatches } from '../../utils/scheduleAI';
 import { TIME_SLOTS, DAYS, SCHEDULE_MODES, getScheduleConfig } from '../../config/constants';
 import {
   getMeetingTimeLabel,
-  professorMatchesSubject,
   getEligibleProfessors,
-  isRoomAllowedFor
+  isRoomAllowedFor,
+  getProfessorMaxUnits,
+  getSubjectTotalUnits
 } from '../../utils/scheduleUtils';
 import '../../styles/AutoScheduler.css';
 import { toast } from 'sonner';
@@ -565,9 +566,9 @@ function AutoScheduler({
 
   const targetPlaceholder =
     engineMode === 'faculty' ? 'Choose faculty...' :
-    engineMode === 'room' ? 'Choose room...' :
-    engineMode === 'section' ? 'Choose section...' :
-    'Select target...';
+      engineMode === 'room' ? 'Choose room...' :
+        engineMode === 'section' ? 'Choose section...' :
+          'Select target...';
 
   // Mode-dependent preflight summary
   const preflightStats = useMemo(() => {
@@ -598,22 +599,28 @@ function AutoScheduler({
       }
       const prof = professors?.find(p => String(p.id) === String(targetId));
       let count = 0;
+      let totalPlannedUnits = 0;
       (sections || []).forEach(sec => {
+        const seenSubIds = new Set();
         (sec.subjects || []).forEach(subRef => {
           if (!activeSubjectIdSet.has(String(subRef))) return;
           const sub = (subjects || []).find(s => String(s.id) === String(subRef) || s.code === subRef);
-          if (sub && professorMatchesSubject(prof, sub)) {
-            const eligible = getEligibleProfessors(professors, sub, sec);
-            if (eligible.some(p => String(p.id) === String(prof.id))) {
-              count++;
-            }
+          if (!sub) return;
+          if (seenSubIds.has(String(sub.id))) return;
+          seenSubIds.add(String(sub.id));
+          const eligible = getEligibleProfessors(professors, sub, sec);
+          if (eligible.some(p => String(p.id) === String(prof?.id))) {
+            count++;
+            totalPlannedUnits += getSubjectTotalUnits(sub);
           }
         });
       });
+      const roundedUnits = Math.round(totalPlannedUnits * 100) / 100;
+      const maxUnits = getProfessorMaxUnits(prof);
       return {
         isReady: true,
         totalSubs: count,
-        label: `${count} classes available for ${prof?.name || 'Faculty'} (${activeSemester})`
+        label: `${count} classes (${roundedUnits} / ${maxUnits} units) available for ${prof?.name || 'Faculty'} (${activeSemester})`
       };
     }
 
@@ -1169,15 +1176,24 @@ function AutoScheduler({
               </p>
               <div className="card-list">
                 {slotConflicts.map((s, idx) => {
-                  const subjectCredits = s?.subject?.credits || 3;
-                  const hoursPerMeeting = s?.subject?.hoursPerMeeting || 1.5;
-                  const labLabel = s?.subject?.isFoodLab ? 'Food Lab' : s?.subject?.requiredLab ? 'Computer Lab' : null;
+                  const subjectCredits = getSubjectTotalUnits(s?.subject);
+                  const hoursPerMeeting = s?.subject?.hasLecLab && s?.component
+                    ? (s.component === 'Lecture'
+                      ? ((Number(s.subject.lectureHours) || 2) / 2)
+                      : ((Number(s.subject.labHours) || 3) / 2))
+                    : (s?.subject?.hoursPerMeeting || 1.5);
+                  const labLabel = s?.component === 'Lecture'
+                    ? null
+                    : (s?.subject?.isFoodLab ? 'Food Lab' : s?.subject?.requiredLab ? 'Computer Lab' : null);
 
                   return (
                     <div key={idx} className="prescription-card">
                       <div className="prescription-card-header">
                         <div className="prescription-card-title">
-                          <span>{s?.subject?.code || s?.subject?.name || 'Subject'}</span>
+                          <span>
+                            {s?.subject?.code || s?.subject?.name || 'Subject'}
+                            {s?.component ? ` (${s.component})` : ''}
+                          </span>
                           {s?.section?.name && (
                             <span className="prescription-card-section">&mdash; {s.section.name}</span>
                           )}

@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { Icon, NAV_ICONS } from './Icon';
-import { computeProfessorWorkloadUnits, DEFAULT_MAX_UNITS } from '../../../utils/scheduleUtils';
+import { computeProfessorWorkloadUnits, getProfessorMaxUnits } from '../../../utils/scheduleUtils';
 
 const SystemReminders = ({
   subjects = [],
@@ -56,8 +56,8 @@ const SystemReminders = ({
     const overloadedCount = professors.filter(p => {
       const profScheds = schedules.filter(s => s.professor?.id && String(s.professor.id) === String(p.id));
       const units = computeProfessorWorkloadUnits(profScheds);
-      const cap = Number(p.maxUnits || p.maxHours || DEFAULT_MAX_UNITS);
-      return units > cap;
+      const cap = getProfessorMaxUnits(p);
+      return units > cap + 0.01;
     }).length;
 
     if (overloadedCount > 0) {

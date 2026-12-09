@@ -489,6 +489,14 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
     return map;
   }, [subjects]);
 
+  const subjectByCode = useMemo(() => {
+    const map = {};
+    for (const s of subjects) {
+      if (s.code) map[String(s.code).trim().toLowerCase()] = s;
+    }
+    return map;
+  }, [subjects]);
+
   const sectionById = useMemo(() => {
     const map = {};
     for (const s of sections) map[s.id] = s;
@@ -510,7 +518,10 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
   /** Schedules enriched with full object references via lookup maps. */
   const enrichedSchedules = useMemo(() => {
     return activeSchedules.map((s) => {
-      const fullSubject = (s.subject?.id && subjectById[s.subject.id]) || s.subject;
+      const fullSubject =
+        (s.subject?.id && subjectById[s.subject.id]) ||
+        (s.subject?.code && subjectByCode[String(s.subject.code).trim().toLowerCase()]) ||
+        s.subject;
       const isOneAndHalf = isStandardOneAndHalfHourClass({ ...s, subject: fullSubject });
       let effectiveHours = isOneAndHalf ? 1.5 : Number(s.hours);
       if (!effectiveHours && fullSubject?.hasLecLab) {
@@ -524,9 +535,6 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
       const enrichedSubject = fullSubject ? {
         ...fullSubject,
         hoursPerMeeting: isOneAndHalf ? 1.5 : effectiveHours,
-        ...(fullSubject.hasLecLab && s.component ? {
-          credits: s.component === 'Lecture' ? (Number(fullSubject.lectureHours) || 2) : (Number(fullSubject.labHours) || 3)
-        } : {})
       } : fullSubject;
 
       // Also normalize customLabel if it is a 1.5h class but elongated beyond 90 mins (e.g. 10:00 - 12:00)
@@ -568,7 +576,7 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
         subject: enrichedSubject,
       };
     });
-  }, [activeSchedules, professorById, roomById, sectionById, subjectById]);
+  }, [activeSchedules, professorById, roomById, sectionById, subjectById, subjectByCode]);
 
   return {
     loading,

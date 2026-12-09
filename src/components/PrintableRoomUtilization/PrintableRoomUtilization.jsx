@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { TIME_SLOTS, FOUR_DAY_TIME_SLOTS, DAYS, getScheduleConfig, getProgramChairInfo } from '../../config/constants';
-import { slotsNeededFromIndex, getScheduleTimeRange, normalizeDay } from '../../utils/scheduleUtils';
+import { slotsNeededFromIndex, getScheduleTimeRange, normalizeDay, getSubjectTotalUnits } from '../../utils/scheduleUtils';
 import '../../styles/PrintableRoomUtilization.css';
 
 const CAPSU_HEADER_SRC = '/capsu-header.png';
@@ -174,18 +174,15 @@ const PrintableRoomUtilization = ({
 
         scheduleItems.forEach(current => {
             const subjCode = current.subject?.code || 'Unknown';
-            const comp = current.component || '';
             const prof = current.professor?.name || '';
-            const subjKey = `${current.subject?.id || subjCode}_${comp}_${prof}`;
+            const subjKey = `${current.subject?.id || subjCode}_${prof}`;
 
             if (!uniqueSubjectsMap[subjKey]) {
                 uniqueSubjectsMap[subjKey] = {
                     ...current,
-                    code: subjCode + (comp ? ` (${comp})` : ''),
+                    code: subjCode,
                     description: current.subject?.title || current.subject?.description || current.subject?.name || 'N/A',
-                    unit: current.subject?.hasLecLab
-                        ? (comp === 'Lecture' ? (Number(current.subject.lectureHours) || 2) : (Number(current.subject.labHours) || 3))
-                        : (current.subject?.credits || current.subject?.units || current.subject?.totalUnits || 3),
+                    unit: getSubjectTotalUnits(current.subject),
                     faculty: current.professor?.name || 'TBA',
                     sections: new Set([current.section?.name].filter(Boolean))
                 };

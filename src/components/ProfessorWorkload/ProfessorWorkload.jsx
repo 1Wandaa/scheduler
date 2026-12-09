@@ -4,6 +4,7 @@ import '../../styles/ProfessorWorkload.css';
 import PrintableFacultyWorkload from '../PrintableFacultyWorkload/PrintableFacultyWorkload';
 import { exportFacultyWorkloadToWord } from '../../utils/scheduleExportUtils';
 import { getFacultyFreeTimeActivities } from '../../utils/freeTimeUtils';
+import { computeProfessorWorkloadUnits, getProfessorMaxUnits } from '../../utils/scheduleUtils';
 
 const professorIdOf = (s) => s?.professor?.id ?? s?.professorId ?? null;
 const matchesProfessor = (s, professor) => professorIdOf(s) != null && String(professorIdOf(s)) === String(professor?.id);
@@ -96,26 +97,9 @@ function ProfessorWorkload({
   const processedProfessors = useMemo(() => {
     return professors.map(professor => {
       const profSchedules = schedules.filter(s => matchesProfessor(s, professor));
-      
-      let units = 0;
-      if (profSchedules.length > 0) {
-        // Derive units from actual scheduled classes (deduplicated by subject + section + component)
-        const countedAssignments = new Set();
-        profSchedules.forEach(s => {
-          if (!s.subject || !s.section) return;
-          const comp = s.component || '';
-          const key = `${s.subject.id || s.subject.code}-${s.section.id || s.section.name}${comp ? '-' + comp : ''}`;
-          if (!countedAssignments.has(key)) {
-            countedAssignments.add(key);
-            const compUnit = s.subject.hasLecLab
-              ? (comp === 'Lecture' ? (Number(s.subject.lectureHours) || 2) : (Number(s.subject.labHours) || 3))
-              : (Number(s.subject.units ?? s.subject.credits) || 3);
-            units += compUnit;
-          }
-        });
-      }
-      const cap = Math.max(1, Number(professor.maxUnits ?? professor.maxHours ?? 15));
-      const utilization = cap > 0 ? (units / cap) * 100 : 0;
+      const units = computeProfessorWorkloadUnits(profSchedules);
+      const cap = getProfessorMaxUnits(professor);
+      const utilization = cap > 0 ? (units / cap) * 100 : (units > 0 ? 100 : 0);
 
       let statusColor = '#10b981'; // Green
       let statusBg = 'rgba(16,185,129,0.15)';

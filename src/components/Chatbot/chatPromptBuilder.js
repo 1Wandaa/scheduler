@@ -1,3 +1,5 @@
+import { computeProfessorWorkloadUnits, getProfessorMaxUnits } from '../../utils/scheduleUtils';
+
 export const buildSystemPrompt = (schedules, professors, rooms, sections, subjects) => {
  // Schedule entries
     const scheduleContext = schedules.map(s => {
@@ -13,19 +15,11 @@ export const buildSystemPrompt = (schedules, professors, rooms, sections, subjec
  // Faculty overview
     const profContext = professors.map(p => {
       const specs = (p.specialization || []).join(', ') || 'None listed';
-      const maxUnits = p.maxUnits || p.maxHours || '24';
+      const maxUnits = getProfessorMaxUnits(p, 24);
       const dept = p.department || 'No Dept';
       // Calculate current load from schedules
       const profSchedules = schedules.filter(s => String(s.professor?.id) === String(p.id));
-      const uniqueSubjects = new Map();
-      profSchedules.forEach(s => {
-        const k = `${s.subject?.id}__${s.section?.id}`;
-        if (!uniqueSubjects.has(k)) {
-          const creds = Number(s.subject?.credits);
-          uniqueSubjects.set(k, isNaN(creds) ? 3 : creds);
-        }
-      });
-      const currentLoad = Array.from(uniqueSubjects.values()).reduce((sum, c) => sum + c, 0);
+      const currentLoad = computeProfessorWorkloadUnits(profSchedules);
       return `- **${p.name}** (${dept}) | Load: ${currentLoad}/${maxUnits} units | Specializations: ${specs}`;
     }).join('\n');
 

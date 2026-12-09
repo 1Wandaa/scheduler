@@ -10,6 +10,7 @@ import FacultyTable from '../../components/FacultyTable/FacultyTable';
 import BatchActionBar from '../../components/common/BatchActionBar';
 import AutocompleteMultiSelect from '../../components/AutocompleteMultiSelect/AutocompleteMultiSelect';
 import { logActivity, LOG_ACTIONS } from '../../utils/activityLogger';
+import { computeProfessorWorkloadUnits } from '../../utils/scheduleUtils';
 
 const FacultyManagement = ({ professors, subjects = [], rooms = [], sections = [], schedules = [], departments = [], onBack, user, onNavigateToHub }) => {
   const { confirm } = useGlobalDialog();
@@ -498,21 +499,7 @@ const FacultyManagement = ({ professors, subjects = [], rooms = [], sections = [
                     const pId = s?.professor?.id ?? s?.professorId ?? null;
                     return pId != null && String(pId) === String(currentId);
                   });
-                  if (profSchedules.length > 0) {
-                    const countedAssignments = new Set();
-                    profSchedules.forEach(s => {
-                      if (!s.subject || !s.section) return;
-                      const comp = s.component || '';
-                      const key = `${s.subject.id || s.subject.code}-${s.section.id || s.section.name}${comp ? '-' + comp : ''}`;
-                      if (!countedAssignments.has(key)) {
-                        countedAssignments.add(key);
-                        const compUnit = s.subject.hasLecLab
-                          ? (comp === 'Lecture' ? (Number(s.subject.lectureHours) || 2) : (Number(s.subject.labHours) || 3))
-                          : (Number(s.subject.units ?? s.subject.credits) || 3);
-                        currentUnits += compUnit;
-                      }
-                    });
-                  }
+                  currentUnits = computeProfessorWorkloadUnits(profSchedules);
                 }
 
                 return (
@@ -534,7 +521,7 @@ const FacultyManagement = ({ professors, subjects = [], rooms = [], sections = [
               })()}
               <div className="form-group" style={{ width: '100px' }}>
                 <label className="form-label">Max Units</label>
-        <input type="number" className="form-input" value={formData.maxUnits} onChange={e => setFormData({ ...formData, maxUnits: e.target.value === '' ? '' : parseInt(e.target.value) })} style={{ textAlign: 'center' }} />
+                <input type="number" step="any" className="form-input" value={formData.maxUnits} onChange={e => setFormData({ ...formData, maxUnits: e.target.value === '' ? '' : Number(e.target.value) })} style={{ textAlign: 'center' }} />
               </div>
             </div>
 

@@ -14,8 +14,8 @@ import {
   getEligibleProfessors,
   applyAIRanking,
   getOccupiedSlots,
-  DEFAULT_MAX_UNITS,
-  getSubjectComponentUnits,
+  getProfessorMaxUnits,
+  getSubjectTotalUnits,
   computeProfessorWorkloadUnits,
 } from './scheduleUtils';
 
@@ -113,13 +113,13 @@ export async function suggestProfessorMatches(professors, subjects, sections, sc
       const assignedSecNames = (p.assignedSections || [])
         .map(id => sectionNameById[id] || id)
         .join(', ') || 'any section';
-      const max = Number(p.maxUnits) || Number(p.maxHours) || DEFAULT_MAX_UNITS;
-      const used = Math.round((profLoad[p.id] || 0) * 10) / 10;
+      const max = getProfessorMaxUnits(p);
+      const used = Math.round((profLoad[p.id] || 0) * 100) / 100;
       return `- Prof "${p.name}" [ID:${p.id}] dept:${p.department || '?'}, workload:${used}/${max} units, assigned sections: [${assignedSecNames}], specializations: [${specs.join(', ')}]`;
     }).join('\n');
 
     const subSummary = subjects.map(s =>
-      `- "${s.code}: ${s.name}" [ID:${s.id}] dept:${(s.departments || []).join(',') || s.department || '?'}, ${s.credits || 3} units, ${s.hoursPerMeeting || 1.5}hr/meeting, lab:${s.requiredLab ? 'yes' : 'no'}`
+      `- "${s.code}: ${s.name}" [ID:${s.id}] dept:${(s.departments || []).join(',') || s.department || '?'}, ${getSubjectTotalUnits(s)} units, ${s.hoursPerMeeting || 1.5}hr/meeting, lab:${s.requiredLab ? 'yes' : 'no'}`
     ).join('\n');
 
     const sectionContext = (sections || []).map(sec => {
@@ -268,20 +268,26 @@ export async function resolveUnscheduledClasses(unscheduledGroups, context, _con
 
   const groupContexts = cappedGroups.map((g, idx) => {
     const { subject, section, count } = g;
-    const eligibleProfs = getEligibleProfessors(professors, subject, section);
-    const neededUnits = getSubjectComponentUnits(subject, g.component);
-    const relaxedProfs = eligibleProfs.filter(p => {
-      const max = (Number(p.maxUnits) || Number(p.maxHours) || DEFAULT_MAX_UNITS) + 3;
-      const current = profLoad[p.id] || 0;
-      return current + neededUnits <= max + 0.01;
+    const eligibleProfs = _constraints?.fixedProfessor
+      ? [_constraints.fixedProfessor]
+      : getEligibleProfessors(professors, subject, section);
+    const courseUnits = getSubjectTotalUnits(subject);
+    const availableProfs = eligibleProfs.filter(p => {
+      const pScheds = (activeSchedules || []).filter(s => String(s.professor?.id) === String(p.id));
+      const projected = computeProfessorWorkloadUnits([
+        ...pScheds,
+        { subject, section, component: g.component }
+      ]);
+      const max = getProfessorMaxUnits(p);
+      return projected <= max + 0.01;
     });
 
-    return `- Group ${idx}: Subject "${subject.code}" (${subject.id})${g.component ? ` [${g.component}]` : ''}, Section "${section?.name || 'Any'}" (${section?.id || 'none'}), Meetings Needed: ${count}, Duration: ${g.targetDuration || subject.hoursPerMeeting || 1.5}hr. Eligible Profs (with +3 unit override allowed): [${relaxedProfs.map(p => p.id).join(', ')}]`;
+    return `- Group ${idx}: Subject "${subject.code}" (${subject.id})${g.component ? ` [${g.component}]` : ''}, Section "${section?.name || 'Any'}" (${section?.id || 'none'}), Meetings Needed: ${count} (${courseUnits} course units), Duration: ${g.targetDuration || subject.hoursPerMeeting || 1.5}hr. Eligible Profs within max units: [${availableProfs.map(p => p.id).join(', ')}]`;
   }).join('\n');
 
   const profSummary = professors.map(p => {
-    const max = Number(p.maxUnits) || Number(p.maxHours) || DEFAULT_MAX_UNITS;
-    const used = Math.round((profLoad[p.id] || 0) * 10) / 10;
+    const max = getProfessorMaxUnits(p);
+    const used = Math.round((profLoad[p.id] || 0) * 100) / 100;
     return `- Prof "${p.name}" [${p.id}]: Load: ${used}/${max} units. Occupied: ${JSON.stringify(profOccupancy[p.id] || {})}`;
   }).join('\n');
 
@@ -292,14 +298,14 @@ export async function resolveUnscheduledClasses(unscheduledGroups, context, _con
 
   const timeSlotsSummary = TIME_SLOTS.map((t, idx) => `- ${t.id}: ${t.label} (Index ${idx})`).join('\n');
 
-  const prompt = `You are an AI Scheduling Assistant. Your task is to resolve unscheduled classes by strategically relaxing constraints.
+  const prompt = `You are an AI Scheduling Assistant. Your task is to resolve unscheduled classes while strictly respecting faculty teaching load limits.
 
 RULES FOR RESOLVING CONFLICTS:
 1. No Double Booking: A room or professor CANNOT be booked for two classes at the same time. Check their Occupied slots carefully!
-2. Overriding Professor Max Units: You MAY assign a professor up to 3 units OVER their standard max limit if no other professor is available.
+2. Respect Professor Max Units: You MUST NOT assign a professor if adding the class would exceed their max unit limit. Only choose from each group's "Eligible Profs within max units".
 3. Allowed Rooms: You MUST use rooms that are either "SHARED" or belong to the section's department. Do NOT use rooms from completely unrelated departments unless it's a "SHARED" room.
 4. Meeting Count & Friday Overflow: If a group needs "Meetings Needed: 2", prefer Monday↔Wednesday or Tuesday↔Thursday partner days when available; if Monday–Thursday partner days are full, schedule overflow sessions on Friday (e.g. Wednesday↔Friday, Tuesday↔Friday, Monday↔Friday, or Friday slots).
-5. Provide a 'prescriptionNote' for each entry explaining what constraint was relaxed (e.g. "Overrode max units by 3 for Professor X" or "Used SHARED room to avoid conflict").
+5. Provide a 'prescriptionNote' for each entry explaining how the placement was resolved (e.g. "Placed in SHARED room to avoid conflict" or "Used Friday overflow slot").
 6. LUNCH BREAK (11:30 AM - 12:30 PM): No class may be scheduled during 11:30 AM to 12:30 PM. A class MUST NOT start at a time slot where its duration would extend past 11:30 AM. Time slot id 10 (11:30-12:00) and id 19 (12:00-12:30) are lunch break slots and MUST NEVER be used. Classes in the morning must end by 11:30 AM (e.g. 10:00-11:30) or start at 12:30 PM (time slot id 11) or later in the afternoon. Do NOT use any time slot that would cause the class to span across or occupy the lunch break.
 7. EARLIEST START (7:30 AM): Classes are NOT allowed to start at 7:00 AM. You MUST NOT use time slot id 1 (7:00 - 7:30). The earliest allowed start time is 7:30 AM (time slot id 2).
 8. PE SUBJECTS: Physical Education (PE) subjects (subject code starting with "PE") MUST NOT be scheduled in the first period (7:30 AM, time slot id 2).

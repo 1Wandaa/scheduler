@@ -1,5 +1,6 @@
 import React from 'react';
 import { getDeptColor } from '../../config/constants';
+import { computeProfessorWorkloadUnits, getProfessorMaxUnits } from '../../utils/scheduleUtils';
 
 const FacultyTable = ({ facultyList, subjects = [], schedules = [], departments = [], onEdit, onDelete, selectedIds = [], onToggleSelect, onToggleSelectAll }) => {
   const allSelected = facultyList.length > 0 && facultyList.every(p => selectedIds.includes(p.id));
@@ -50,33 +51,18 @@ const FacultyTable = ({ facultyList, subjects = [], schedules = [], departments 
         <tbody>
           {facultyList.map(p => {
             // Calculate units based on actual scheduled classes
-            let currentUnits = 0;
             const profSchedules = schedules.filter(s => {
               const pId = s?.professor?.id ?? s?.professorId ?? null;
               return pId != null && String(pId) === String(p.id);
             });
-            if (profSchedules.length > 0) {
-              const countedAssignments = new Set();
-              profSchedules.forEach(s => {
-                if (!s.subject || !s.section) return;
-                const comp = s.component || '';
-                const key = `${s.subject.id || s.subject.code}-${s.section.id || s.section.name}${comp ? '-' + comp : ''}`;
-                if (!countedAssignments.has(key)) {
-                  countedAssignments.add(key);
-                  const compUnit = s.subject.hasLecLab
-                    ? (comp === 'Lecture' ? (Number(s.subject.lectureHours) || 2) : (Number(s.subject.labHours) || 3))
-                    : (Number(s.subject.units ?? s.subject.credits) || 3);
-                  currentUnits += compUnit;
-                }
-              });
-            }
+            const currentUnits = computeProfessorWorkloadUnits(profSchedules);
             
             // For displaying assigned subjects count
             const assignedSubjectIds = p.specialization || [];
             const currentSubjects = subjects.filter(sub => assignedSubjectIds.includes(sub.id) || assignedSubjectIds.includes(sub.code) || assignedSubjectIds.includes(sub.name));
             
-            const maxUnits = p.maxUnits ?? p.maxHours ?? 15;
-            const utilization = maxUnits > 0 ? (currentUnits / maxUnits) * 100 : 0;
+            const maxUnits = getProfessorMaxUnits(p);
+            const utilization = maxUnits > 0 ? (currentUnits / maxUnits) * 100 : (currentUnits > 0 ? 100 : 0);
             
             let statusColor = 'var(--success)';
             let statusBg = 'var(--success-bg)';

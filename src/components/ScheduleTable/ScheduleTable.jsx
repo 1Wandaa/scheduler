@@ -2,7 +2,16 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import { useGlobalDialog } from '../../context/GlobalDialogContext';
 import { TIME_SLOTS, DAYS, FOUR_DAY_TIME_SLOTS, getScheduleConfig, isLunchSlot, overlapsLunchBreak } from '../../config/constants';
-import { slotsNeededFromIndex, schedulesOverlap, parseTimeToMinutes, getScheduleTimeRange, isStandardOneAndHalfHourClass, formatTimeRange } from '../../utils/scheduleUtils';
+import {
+  slotsNeededFromIndex,
+  schedulesOverlap,
+  parseTimeToMinutes,
+  getScheduleTimeRange,
+  isStandardOneAndHalfHourClass,
+  formatTimeRange,
+  getSubjectTotalUnits,
+  computeProfessorWorkloadUnits
+} from '../../utils/scheduleUtils';
 import { triggerSoundFeedback } from '../../utils/soundEffects';
 import { exportGridToWord, exportGridToExcel } from '../../utils/scheduleExportUtils';
 import { FW_ISO_TIME_BLOCKS, FREE_TIME_PRESETS, getSegmentTimeLabel } from '../../utils/freeTimeUtils';
@@ -554,32 +563,23 @@ const ScheduleTable = React.memo(function ScheduleTable({
     return deptColorMap.get(schedule?.id) || computeDeptColor(schedule, departments);
   }, [deptColorMap, departments]);
 
-  // Summary unique subjects map
+  // Summary unique subjects map (deduplicated per subject + section so split Lec/Lab courses show full course units)
   const { uniqueSubjectsList, totalUnits } = useMemo(() => {
     const uniqueSubjectsMap = {};
-    let units = 0;
 
     schedules.forEach(current => {
-      const subjKey = `${current.subject?.id || current.id}${current.component ? '-' + current.component : ''}`;
-      const compHours = current.subject?.hasLecLab
-        ? (current.component === 'Lecture' ? (Number(current.subject.lectureHours) || 2) : (Number(current.subject.labHours) || 3))
-        : (Number(current.hours) || Number(current.subject?.credits) || 3);
+      const secPart = current.section?.id || current.section?.name || 'none';
+      const subjKey = `${current.subject?.id || current.subject?.code || current.id}_${secPart}`;
+      const courseUnits = getSubjectTotalUnits(current.subject);
 
       if (!uniqueSubjectsMap[subjKey]) {
         uniqueSubjectsMap[subjKey] = {
           ...current,
-          displayUnits: compHours,
+          displayUnits: courseUnits,
           rooms: new Set([current.room?.name].filter(Boolean)),
         };
       } else {
         if (current.room?.name) uniqueSubjectsMap[subjKey].rooms.add(current.room.name);
-      }
-
-      const range = getScheduleTimeRange(current, scheduleMode);
-      if (range && range.start > 0 && range.end > 0) {
-        units += (range.end - range.start) / 60;
-      } else {
-        units += (Number(current.hours) || compHours);
       }
     });
 
@@ -592,8 +592,10 @@ const ScheduleTable = React.memo(function ScheduleTable({
       return codeA.localeCompare(codeB);
     });
 
+    const units = computeProfessorWorkloadUnits(schedules);
+
     return { uniqueSubjectsList: list, totalUnits: units };
-  }, [schedules, scheduleMode]);
+  }, [schedules]);
 
   // Helper: prepare a clean, desktop-like clone of the schedule for export / print
   const prepareExportClone = useCallback((clone) => {
@@ -1834,10 +1836,10 @@ const ScheduleTable = React.memo(function ScheduleTable({
           </thead>
           <tbody>
             {uniqueSubjectsList.map(s => {
-              const rowKey = `${s.subject?.id || s.id}${s.component ? '-' + s.component : ''}`;
+              const rowKey = `${s.subject?.id || s.subject?.code || s.id}_${s.section?.id || s.section?.name || 'none'}`;
               return (
                 <tr key={rowKey}>
-                  <td style={{ border: '1px solid #000', padding: '6px' }}>{s.subject?.code || ''}{s.component ? ` (${s.component})` : ''}</td>
+                  <td style={{ border: '1px solid #000', padding: '6px' }}>{s.subject?.code || ''}</td>
                   <td style={{ border: '1px solid #000', padding: '6px' }}>{s.subject?.name || s.subject?.title || s.subject?.description || ''}</td>
                   <td style={{ border: '1px solid #000', padding: '6px', textAlign: 'center' }}>{s.displayUnits ?? s.subject?.credits ?? ''}</td>
                   <td style={{ border: '1px solid #000', padding: '6px' }}>{s.professor?.name || ''}</td>

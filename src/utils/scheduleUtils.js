@@ -666,41 +666,87 @@ export function findScheduleConflicts(candidate, existingSchedules, { excludeSch
  * Does NOT apply workload filter (caller adds that separately).
  */
 export function getEligibleProfessors(professors, subject, section) {
-  if (!subject) return [];
-  const sectionId = section?.id;
-  const sectionName = section?.name;
-  const subCode = subject.code || subject.id;
+  if (!subject || !Array.isArray(professors) || professors.length === 0) return [];
+  const normTok = (v) => String(v ?? '').trim().toLowerCase();
+  const subTokens = new Set([subject.id, subject.code, subject.name].map(normTok).filter(Boolean));
+  const secTokens = new Set([section?.id, section?.name].map(normTok).filter(Boolean));
 
   // 1. Highest Priority: Specific instructor assigned for this subject in this section
-  if (section?.subjectInstructors) {
-    const assignedProfId = section.subjectInstructors[subject.id] || section.subjectInstructors[subCode];
+  if (section?.subjectInstructors && typeof section.subjectInstructors === 'object') {
+    let assignedProfId =
+      (subject.id && section.subjectInstructors[subject.id]) ||
+      (subject.code && section.subjectInstructors[subject.code]) ||
+      (subject.name && section.subjectInstructors[subject.name]) ||
+      null;
+    if (!assignedProfId) {
+      for (const [k, v] of Object.entries(section.subjectInstructors)) {
+        if (v && subTokens.has(normTok(k))) {
+          assignedProfId = v;
+          break;
+        }
+      }
+    }
     if (assignedProfId) {
       const explicitProf = professors.find(p => String(p.id) === String(assignedProfId));
       if (explicitProf) return [explicitProf];
     }
   }
 
-  // 2. Second Priority: Professor whose sectionSubjectMap explicitly includes this subject for this section
-  if (sectionId || sectionName) {
-    const mappedProf = professors.find(p => {
-      const hasSec = (p.assignedSections || []).some(id => String(id) === String(sectionId)) || (sectionName && (p.assignedSections || []).some(id => String(id) === String(sectionName)));
-      if (!hasSec) return false;
-      const subs = (p.sectionSubjectMap && (p.sectionSubjectMap[sectionId] || (sectionName && p.sectionSubjectMap[sectionName]))) || [];
-      return subs.some(s => s === subCode || s === subject.id || s === subject.name);
+  const profHasAnyNonEmptyMap = (prof) => {
+    if (!prof?.sectionSubjectMap || typeof prof.sectionSubjectMap !== 'object') return false;
+    return Object.values(prof.sectionSubjectMap).some(arr => Array.isArray(arr) && arr.length > 0);
+  };
+
+  const getSectionMapInfo = (prof) => {
+    if (!prof?.sectionSubjectMap || typeof prof.sectionSubjectMap !== 'object' || secTokens.size === 0) {
+      return { hasKey: false, subs: [] };
+    }
+    for (const [k, v] of Object.entries(prof.sectionSubjectMap)) {
+      if (secTokens.has(normTok(k))) {
+        const subs = Array.isArray(v) ? v : [];
+        const hasKey = subs.length > 0 || profHasAnyNonEmptyMap(prof);
+        return { hasKey, subs };
+      }
+    }
+    return { hasKey: false, subs: [] };
+  };
+
+  const profHasSection = (prof) => {
+    if (secTokens.size === 0) return false;
+    const assigned = Array.isArray(prof?.assignedSections) ? prof.assignedSections : [];
+    if (assigned.some(id => secTokens.has(normTok(id)))) return true;
+    return getSectionMapInfo(prof).hasKey;
+  };
+
+  // 2. Second Priority: Professor(s) whose sectionSubjectMap explicitly includes this subject for this section
+  if (secTokens.size > 0) {
+    const mappedProfs = professors.filter(p => {
+      const mapInfo = getSectionMapInfo(p);
+      if (!mapInfo.hasKey) return false;
+      return mapInfo.subs.some(s => subTokens.has(normTok(s)));
     });
-    if (mappedProf) return [mappedProf];
+    if (mappedProfs.length > 0) return mappedProfs;
   }
 
   let pool = professors.filter(p => professorMatchesSubject(p, subject));
 
-  if (sectionId || sectionName) {
-    if (pool.length > 0) {
-      const explicitProfs = pool.filter(p => {
-        const assigned = p.assignedSections || [];
-        return assigned.some(id => String(id) === String(sectionId)) || (sectionName && assigned.some(id => String(id) === String(sectionName)));
-      });
-      if (explicitProfs.length > 0) pool = explicitProfs;
-    }
+  if (secTokens.size > 0 && pool.length > 0) {
+    // 3. Third Priority: Professors assigned to this section without an explicit per-subject map excluding this subject
+    const explicitProfs = pool.filter(p => {
+      if (!profHasSection(p)) return false;
+      const mapInfo = getSectionMapInfo(p);
+      if (mapInfo.hasKey) return false;
+      return true;
+    });
+    if (explicitProfs.length > 0) return explicitProfs;
+
+    // 4. General Pool: Exclude professors who are locked to specific sections (assignedSections / sectionSubjectMap)
+    //    so their configured teaching load does not spill over into unassigned sections.
+    pool = pool.filter(p => {
+      const hasAssignedSecs = Array.isArray(p.assignedSections) && p.assignedSections.length > 0;
+      const hasMappedSecs = profHasAnyNonEmptyMap(p);
+      return !hasAssignedSecs && !hasMappedSecs;
+    });
   }
 
   return pool;
@@ -1154,39 +1200,88 @@ export function findAlternativeSlots(candidate, activeSchedules, rooms, eligible
 export const DEFAULT_MAX_UNITS = 15;
 
 /**
- * Canonical unit calculation for a subject or Lec/Lab component.
- * Uses lectureHours + labHours for Lec/Lab subjects (e.g., 2 + 3 = 5 units).
+ * Resolve a professor's configured maximum teaching load units.
+ * Preserves explicit 0 values instead of coercing 0 to DEFAULT_MAX_UNITS.
  */
-export function getSubjectComponentUnits(subject, component) {
-  if (!subject) return 3;
-  if (subject.hasLecLab) {
-    const lec = Number(subject.lectureHours) || 2;
-    const lab = Number(subject.labHours) || 3;
-    if (component === 'Lecture') return lec;
-    if (component === 'Laboratory') return lab;
-    return lec + lab;
+export function getProfessorMaxUnits(professor, fallback = DEFAULT_MAX_UNITS) {
+  if (!professor) return fallback;
+  if (professor.maxUnits !== undefined && professor.maxUnits !== null && professor.maxUnits !== '') {
+    const u = Number(professor.maxUnits);
+    if (Number.isFinite(u) && u >= 0) return u;
   }
-  const creds = Number(subject.credits ?? subject.units);
-  return isNaN(creds) || subject.credits === '' || subject.credits === null || subject.credits === undefined ? 3 : creds;
+  if (professor.maxHours !== undefined && professor.maxHours !== null && professor.maxHours !== '') {
+    const h = Number(professor.maxHours);
+    if (Number.isFinite(h) && h >= 0) return h;
+  }
+  return fallback;
 }
 
 /**
- * Compute total teaching load units for a professor's schedules,
- * deduplicating by subject + section + component.
+ * Canonical total units (credits) for a subject as configured in the system.
+ */
+export function getSubjectTotalUnits(subject) {
+  if (!subject) return 3;
+  const raw = subject.totalUnits ?? subject.baseCredits ?? subject.credits ?? subject.units;
+  if (raw === '' || raw === null || raw === undefined) return 3;
+  const creds = Number(raw);
+  return Number.isFinite(creds) && creds >= 0 ? creds : 3;
+}
+
+/**
+ * Canonical unit calculation for a subject or split Lec/Lab component.
+ * Uses CapSU teaching-load weighting (1.0 per lecture hr, 0.75 per lab hr)
+ * scaled to the subject's configured total units so Lecture + Laboratory === totalUnits
+ * and Laboratory is never starved to 1 unit on 2h/3h courses.
+ */
+export function getSubjectComponentUnits(subject, component) {
+  if (!subject) return 3;
+  const totalUnits = getSubjectTotalUnits(subject);
+  if (!subject.hasLecLab || !component || (component !== 'Lecture' && component !== 'Laboratory')) {
+    return totalUnits;
+  }
+
+  const lecHours = Number(subject.lectureHours) || 2;
+  const labHours = Number(subject.labHours) || 3;
+  if (lecHours <= 0) return component === 'Laboratory' ? totalUnits : 0;
+  if (labHours <= 0) return component === 'Lecture' ? totalUnits : 0;
+
+  if (Math.abs(totalUnits - (lecHours + labHours)) < 0.01) {
+    return component === 'Lecture' ? lecHours : labHours;
+  }
+
+  const weightedLec = lecHours;
+  const weightedLab = labHours * 0.75;
+  const weightedTotal = weightedLec + weightedLab;
+  const lecUnits = weightedTotal > 0
+    ? Number((totalUnits * (weightedLec / weightedTotal)).toFixed(2))
+    : Number((totalUnits / 2).toFixed(2));
+  const labUnits = Number(Math.max(0, totalUnits - lecUnits).toFixed(2));
+  return component === 'Lecture' ? lecUnits : labUnits;
+}
+
+/**
+ * Compute total teaching load units for a professor's schedules.
+ * Each unique (subject, section) class taught by the professor counts once at the
+ * subject's configured total units (whether scheduled as Lecture, Laboratory, or both),
+ * preventing both partial 1-unit undercounting and Lec+Lab double-counting.
  */
 export function computeProfessorWorkloadUnits(profSchedules = []) {
-  const uniqueMap = new Map();
+  const assignmentMap = new Map();
   for (const s of (profSchedules || [])) {
     if (!s?.subject) continue;
-    const subKey = s.subject.id || s.subject.code || 'x';
-    const secKey = s.section?.id || s.section?.name || 'none';
-    const compKey = s.component || (s.subject.hasLecLab ? 'full' : 'std');
-    const key = `${subKey}__${secKey}__${compKey}`;
-    if (!uniqueMap.has(key)) {
-      uniqueMap.set(key, getSubjectComponentUnits(s.subject, s.component));
+    const subKey = String(s.subject.id || s.subject.code || s.subject.name || 'x').trim().toLowerCase();
+    const secKey = String(s.section?.id || s.section?.name || 'none').trim().toLowerCase();
+    const key = `${subKey}__${secKey}`;
+    if (!assignmentMap.has(key)) {
+      assignmentMap.set(key, getSubjectTotalUnits(s.subject));
     }
   }
-  return Array.from(uniqueMap.values()).reduce((sum, u) => sum + u, 0);
+
+  let total = 0;
+  for (const units of assignmentMap.values()) {
+    total += units;
+  }
+  return Math.round(total * 100) / 100;
 }
 
 /**
@@ -1196,7 +1291,7 @@ export function getProfessorWorkloadMap(professors, activeSchedules = []) {
   const loadMap = {};
   const byProf = {};
   for (const p of (professors || [])) {
-    const max = Number(p.maxUnits) || Number(p.maxHours) || DEFAULT_MAX_UNITS;
+    const max = getProfessorMaxUnits(p);
     loadMap[p.id] = { usedUnits: 0, maxUnits: max, loadRatio: 0, count: 0 };
     byProf[p.id] = [];
   }
@@ -1211,7 +1306,7 @@ export function getProfessorWorkloadMap(professors, activeSchedules = []) {
 
   for (const profId in loadMap) {
     const item = loadMap[profId];
-    item.usedUnits = Math.round(computeProfessorWorkloadUnits(byProf[profId]) * 100) / 100;
+    item.usedUnits = computeProfessorWorkloadUnits(byProf[profId]);
     item.loadRatio = item.maxUnits > 0 ? item.usedUnits / item.maxUnits : 1;
     item.isNearCapacity = item.usedUnits >= item.maxUnits;
   }
@@ -1271,10 +1366,10 @@ export function getSmartScheduleRecommendations({
     const targetDuration = isLecLab
       ? (comp === 'Lecture' ? ((Number(subject.lectureHours) || 2) / 2) : ((Number(subject.labHours) || 3) / 2))
       : (Number(subject?.hoursPerMeeting) || 1.5);
-    const credits = isLecLab
+    const weeklyHours = isLecLab
       ? (comp === 'Lecture' ? (Number(subject.lectureHours) || 2) : (Number(subject.labHours) || 3))
-      : (Number(subject?.credits) || 3);
-    const meetingsNeeded = isLecLab ? 2 : Math.max(1, Math.round(credits / targetDuration));
+      : (Number(subject?.hoursPerWeek) || getSubjectTotalUnits(subject));
+    const meetingsNeeded = isLecLab ? 2 : Math.max(1, Math.round(weeklyHours / targetDuration));
 
     let subjectDayOptions = [];
     if (formData.day && (Array.isArray(formData.day) ? formData.day.length > 0 : !!formData.day)) {
@@ -1356,9 +1451,14 @@ export function getSmartScheduleRecommendations({
       const eligibleSlots = slots.filter((slot, idx) => slotsNeededFromIndex(idx, targetDuration, scheduleMode) > 0);
 
       // Explore combinations
+      const courseUnits = getSubjectTotalUnits(subject);
       for (const professor of candProfs.slice(0, 3)) {
-        const profLoad = workloadMap[professor.id] || { usedUnits: 0, maxUnits: 15 };
-        if (profLoad.isNearCapacity && candProfs.length > 1) continue;
+        const profLoad = workloadMap[professor.id] || { usedUnits: 0, maxUnits: getProfessorMaxUnits(professor) };
+        const alreadyTeachesCourse = (activeSchedules || []).some(
+          s => entitiesMatch(s.professor, professor) && entitiesMatch(s.subject, subject) && entitiesMatch(s.section, section)
+        );
+        const addedUnits = alreadyTeachesCourse ? 0 : courseUnits;
+        if ((addedUnits > 0 && (profLoad.isNearCapacity || profLoad.usedUnits + addedUnits > profLoad.maxUnits + 0.01)) && candProfs.length > 1) continue;
 
         for (const room of candRooms.slice(0, 5)) {
           if (!isProfessorAllowedInRoom(room, professor, subject, section, rooms)) continue;

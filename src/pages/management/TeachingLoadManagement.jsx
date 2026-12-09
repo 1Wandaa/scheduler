@@ -10,6 +10,7 @@ import HoursPerMeetingSelect from '../../components/HoursPerMeetingSelect/HoursP
 import AutocompleteMultiSelect from '../../components/AutocompleteMultiSelect/AutocompleteMultiSelect';
 import { logActivity, LOG_ACTIONS } from '../../utils/activityLogger';
 import { detectLabRequirement, suggestDepartmentFromCode } from '../../utils/subjectLabDetector';
+import { getSubjectTotalUnits, getProfessorMaxUnits } from '../../utils/scheduleUtils';
 import {
   Building2,
   BookOpen,
@@ -2779,11 +2780,12 @@ const TeachingLoadManagement = ({
             <label className="hub-form-label">Units / Credits</label>
             <input
               type="number"
-              min={1}
-              max={10}
+              step="any"
+              min={0}
+              max={15}
               className="hub-form-input"
-              value={form.credits || 3}
-              onChange={e => setNestedEditing(prev => ({ ...prev, form: { ...prev.form, credits: Number(e.target.value) } }))}
+              value={form.credits ?? 3}
+              onChange={e => setNestedEditing(prev => ({ ...prev, form: { ...prev.form, credits: e.target.value === '' ? '' : Number(e.target.value) } }))}
             />
           </div>
           <div className="hub-form-field">
@@ -3748,6 +3750,25 @@ const TeachingLoadManagement = ({
               displayedFaculty.map(prof => {
                 const assignedSecs = sortSectionRefs(prof.assignedSections || []);
                 const specSubjects = sortSubjectRefs(prof.specialization || []);
+                let assignedLoadUnits = 0;
+                const countedPairKeys = new Set();
+                localSections.forEach(sec => {
+                  (sec.subjects || []).forEach(subRef => {
+                    const assigned = getAssignedProf(sec, subRef);
+                    if (assigned && String(assigned.id) === String(prof.id)) {
+                      const subObj = getSubject(subRef);
+                      const subIdKey = String(subObj?.id || subObj?.code || subRef).trim().toLowerCase();
+                      const pairKey = `${String(sec.id).toLowerCase()}__${subIdKey}`;
+                      if (!countedPairKeys.has(pairKey)) {
+                        countedPairKeys.add(pairKey);
+                        assignedLoadUnits += getSubjectTotalUnits(subObj);
+                      }
+                    }
+                  });
+                });
+                assignedLoadUnits = Math.round(assignedLoadUnits * 100) / 100;
+                const profMaxU = getProfessorMaxUnits(prof, 12);
+                const isOverMax = assignedLoadUnits > profMaxU + 0.01;
 
                 return (
                   <div key={prof.id} className="hub-entity-card">
@@ -3757,11 +3778,16 @@ const TeachingLoadManagement = ({
                         <span className="hub-entity-badge" style={{ background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6' }}>
                           {prof.department}
                         </span>
-                        {prof.maxUnits && (
-                          <span className="hub-badge-credits" style={{ background: 'rgba(16, 185, 129, 0.08)', color: '#059669' }}>
-                            Max {prof.maxUnits}u
-                          </span>
-                        )}
+                        <span
+                          className="hub-badge-credits"
+                          style={{
+                            background: isOverMax ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.08)',
+                            color: isOverMax ? '#dc2626' : '#059669'
+                          }}
+                          title="Assigned teaching load units / Max allowed units"
+                        >
+                          {assignedLoadUnits > 0 ? `${assignedLoadUnits} / ${profMaxU}u` : `Max ${profMaxU}u`}
+                        </span>
                       </div>
 
                       <button
@@ -4681,11 +4707,12 @@ const TeachingLoadManagement = ({
                       <label className="hub-form-label">Credits / Units *</label>
                       <input
                         type="number"
-                        min={1}
-                        max={10}
+                        step="any"
+                        min={0}
+                        max={15}
                         className="hub-form-input"
-                        value={stagedEntityForm.credits || 3}
-                        onChange={e => setStagedEntityForm(prev => ({ ...prev, credits: Number(e.target.value) }))}
+                        value={stagedEntityForm.credits ?? 3}
+                        onChange={e => setStagedEntityForm(prev => ({ ...prev, credits: e.target.value === '' ? '' : Number(e.target.value) }))}
                       />
                     </div>
                     <div className="hub-form-field">

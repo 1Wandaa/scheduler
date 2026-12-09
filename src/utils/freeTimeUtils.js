@@ -7,7 +7,12 @@
 
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../config/firebase';
-import { getScheduleTimeRange, normalizeDay, isLunchSlot } from './scheduleUtils';
+import {
+  getScheduleTimeRange,
+  normalizeDay,
+  isLunchSlot,
+  getSubjectTotalUnits
+} from './scheduleUtils';
 
 /**
  * Official 8 ISO time blocks from INS F22 (1st-Sem-26-27_FW.pdf)
@@ -28,15 +33,15 @@ export const FW_ISO_TIME_BLOCKS = [
  * Slot ID to time window (in minutes from midnight) and label lookup
  */
 export const SLOT_WINDOWS = {
-  1:  { start: 420, end: 450, label: '7:00 - 7:30' },
-  2:  { start: 450, end: 480, label: '7:30 - 8:00' },
-  3:  { start: 480, end: 510, label: '8:00 - 8:30' },
-  4:  { start: 510, end: 540, label: '8:30 - 9:00' },
-  5:  { start: 540, end: 570, label: '9:00 - 9:30' },
-  6:  { start: 570, end: 600, label: '9:30 - 10:00' },
-  7:  { start: 600, end: 630, label: '10:00 - 10:30' },
-  8:  { start: 630, end: 660, label: '10:30 - 11:00' },
-  9:  { start: 660, end: 690, label: '11:00 - 11:30' },
+  1: { start: 420, end: 450, label: '7:00 - 7:30' },
+  2: { start: 450, end: 480, label: '7:30 - 8:00' },
+  3: { start: 480, end: 510, label: '8:00 - 8:30' },
+  4: { start: 510, end: 540, label: '8:30 - 9:00' },
+  5: { start: 540, end: 570, label: '9:00 - 9:30' },
+  6: { start: 570, end: 600, label: '9:30 - 10:00' },
+  7: { start: 600, end: 630, label: '10:00 - 10:30' },
+  8: { start: 630, end: 660, label: '10:30 - 11:00' },
+  9: { start: 660, end: 690, label: '11:00 - 11:30' },
   10: { start: 690, end: 720, label: '11:30 - 12:00' },
   19: { start: 720, end: 750, label: '12:00 - 12:30' },
   11: { start: 750, end: 780, label: '12:30 - 1:00' },
@@ -319,12 +324,13 @@ export function computeTeachingAssignments(schedules = []) {
 
       assignmentsMap.set(key, {
         id: key,
+        subject: s.subject,
         subjectCode: rawCode,
         subjectName: s.subject.name || s.subject.title || 'N/A',
         hasLecLab,
         fullLecHours,
         fullLabHours,
-        baseUnit: Number(s.subject.units ?? s.subject.credits) || 3,
+        baseUnit: getSubjectTotalUnits(s.subject),
         components: new Set(),
         unit: 0,
         lecHours: 0,
@@ -350,7 +356,7 @@ export function computeTeachingAssignments(schedules = []) {
       const hasLab = entry.components.has('Laboratory') || entry.components.has('Full');
       lecHours = hasLec ? entry.fullLecHours : 0;
       labHours = hasLab ? entry.fullLabHours : 0;
-      unit = lecHours + labHours;
+      unit = entry.baseUnit;
     }
 
     const hoursDisplay = entry.hasLecLab && labHours > 0
