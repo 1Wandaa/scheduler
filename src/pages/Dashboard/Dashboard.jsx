@@ -21,6 +21,7 @@ import {
 } from '../../services/schedulingService';
 import { logActivity, LOG_ACTIONS } from '../../utils/activityLogger';
 import { triggerSoundFeedback } from '../../utils/soundEffects';
+import { getProfessorMaxUnits } from '../../utils/scheduleUtils';
 
 import { Icon, NAV_ICONS } from './components/Icon';
 import DraggableSpeedDial from './components/DraggableSpeedDial';
@@ -1030,7 +1031,7 @@ return (
                             </span>
                           </td>
                           <td data-label="Max Units" style={{ textAlign: 'center', fontWeight: 600 }}>
-                            {p.maxUnits || p.maxHours || 15}
+                            {getProfessorMaxUnits(p)}
                           </td>
                         </tr>
                       ))}

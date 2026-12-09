@@ -359,8 +359,8 @@ const AutocompleteMultiSelect = ({
                                 {nameVal || codeVal || opt.id}
                               </span>
                             )}
-                            {opt.credits && (
-                              <span className="autocomplete-credits-badge">{opt.credits}u</span>
+                            {opt.credits !== undefined && opt.credits !== null && opt.credits !== '' && (
+                              <span className="autocomplete-credits-badge">{Math.round(Number(opt.credits))}u</span>
                             )}
                             {opt.department && (
                               <span className="autocomplete-dept-badge">{opt.department}</span>

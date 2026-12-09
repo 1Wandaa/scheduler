@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from 'react';
 import { getDeptColor } from '../../config/constants';
+import { getSubjectTotalUnits } from '../../utils/scheduleUtils';
 
 // Helper to display departments (handles both old string and new array format)
 export const getSubjectDepts = (subject) => {
@@ -113,7 +114,7 @@ const SubjectTable = ({ subjectList = [], title, titleColor = 'var(--accent-prim
                     }) : <span style={{ color: 'var(--text-muted)', fontStyle: 'italic', fontSize: '0.8rem' }}>None</span>}
                   </div>
                 </td>
-                <td style={{ fontWeight: '500', textAlign: 'center' }} data-label="Units">{s.credits || 3}</td>
+                <td style={{ fontWeight: '500', textAlign: 'center' }} data-label="Units">{getSubjectTotalUnits(s)}</td>
                 <td style={{ fontWeight: '500', color: 'var(--text-muted)' }} data-label="Meeting Time">
                   {s.hasLecLab ? (
                     <div style={{ display: 'flex', flexDirection: 'column', fontSize: '0.78rem', gap: '3px', alignItems: 'flex-start' }}>

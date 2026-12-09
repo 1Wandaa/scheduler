@@ -179,7 +179,7 @@ const SubjectManagement = ({ subjects, professors, sections, schedules, availabl
       departments: depts,
       category: cat,
       semester: sem,
-      credits: subject.credits !== undefined ? Number(subject.credits) : 3,
+      credits: subject.credits !== undefined ? Math.round(Number(subject.credits)) : 3,
       hoursPerMeeting: subject.hoursPerMeeting !== undefined ? Number(subject.hoursPerMeeting) : 1.5,
       requiredLab: Boolean(subject.requiredLab),
       isFoodLab: Boolean(subject.isFoodLab),
@@ -267,7 +267,7 @@ const SubjectManagement = ({ subjects, professors, sections, schedules, availabl
       department: formData.departments?.[0] || (formData.category === 'Minor' ? 'SHARED' : ''),
       category: formData.category || 'Major',
       semester: formData.semester || activeSemester || '1st Semester',
-      credits: formData.credits === '' ? 3 : Number(formData.credits),
+      credits: formData.credits === '' ? 3 : Math.max(0, Math.round(Number(formData.credits))),
       hoursPerMeeting: Number(formData.hoursPerMeeting) || 1.5,
       requiredLab: Boolean(formData.requiredLab),
       isFoodLab: Boolean(formData.isFoodLab),
@@ -795,11 +795,12 @@ const SubjectManagement = ({ subjects, professors, sections, schedules, availabl
                 <label className="form-label">Total Units (Credits)</label>
                 <input
                   type="number"
-                  step="any"
+                  step={1}
+                  min={0}
                   className="form-input"
-                  value={formData.credits === undefined ? '' : formData.credits}
+                  value={formData.credits === undefined || formData.credits === '' ? '' : Math.round(Number(formData.credits))}
                   onChange={e => {
-                    const newCredits = e.target.value === '' ? '' : Number(e.target.value);
+                    const newCredits = e.target.value === '' ? '' : Math.max(0, Math.round(Number(e.target.value)));
                     const nextForm = { ...formData, credits: newCredits };
                     if (!userLabModified) {
                       const detection = detectLabRequirement(nextForm, subjects);

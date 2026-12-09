@@ -1388,7 +1388,7 @@ const TeachingLoadManagement = ({
         name: item.name || '',
         category: cat,
         departments: depts,
-        credits: item.credits !== undefined ? Number(item.credits) : 3,
+        credits: getSubjectTotalUnits(item),
         hoursPerMeeting: item.hoursPerMeeting !== undefined ? Number(item.hoursPerMeeting) : 1.5,
         semester: sem,
         hasLecLab: Boolean(item.hasLecLab),
@@ -1434,7 +1434,7 @@ const TeachingLoadManagement = ({
         name: sub.name || subKey,
         category: sub.category || 'Major',
         departments: depts,
-        credits: sub.credits !== undefined ? Number(sub.credits) : 3,
+        credits: getSubjectTotalUnits(sub),
         semester: sub.semester || '1st Semester',
         hasLecLab: Boolean(sub.hasLecLab),
         requiredLab: Boolean(sub.requiredLab),
@@ -1666,7 +1666,7 @@ const TeachingLoadManagement = ({
           category: form.category || 'Major',
           departments: form.departments || [],
           department: form.departments?.[0] || '',
-          credits: Number(form.credits) || 3,
+          credits: Math.max(0, Math.round(Number(form.credits))) || 3,
           semester: form.semester || '1st Semester',
           hasLecLab: Boolean(form.hasLecLab),
           requiredLab: Boolean(form.requiredLab),
@@ -1703,7 +1703,7 @@ const TeachingLoadManagement = ({
               lastName: lName,
               name: combinedName,
               department: form.department,
-              maxUnits: Number(form.maxUnits) || 12,
+              maxUnits: Math.max(0, Math.round(Number(form.maxUnits))) || 12,
               preferredRooms: form.preferredRooms || []
             };
           }
@@ -1715,7 +1715,7 @@ const TeachingLoadManagement = ({
           lastName: lName,
           name: combinedName,
           department: form.department,
-          maxUnits: Number(form.maxUnits) || 12,
+          maxUnits: Math.max(0, Math.round(Number(form.maxUnits))) || 12,
           preferredRooms: form.preferredRooms || []
         });
 
@@ -1965,7 +1965,7 @@ const TeachingLoadManagement = ({
           lastName: lName,
           name: combinedName,
           department: stagedEntityForm.department,
-          maxUnits: Number(stagedEntityForm.maxUnits) || 12,
+          maxUnits: Math.max(0, Math.round(Number(stagedEntityForm.maxUnits))) || 12,
           preferredRooms: stagedEntityForm.preferredRooms || [],
           specialization: stagedAssignedSubjects,
           assignedSections: stagedAssignedSections,
@@ -2044,7 +2044,7 @@ const TeachingLoadManagement = ({
           lastName: lName,
           name: combinedName,
           department: stagedEntityForm.department,
-          maxUnits: Number(stagedEntityForm.maxUnits) || 12,
+          maxUnits: Math.max(0, Math.round(Number(stagedEntityForm.maxUnits))) || 12,
           preferredRooms: stagedEntityForm.preferredRooms || [],
           specialization: stagedAssignedSubjects,
           assignedSections: stagedAssignedSections,
@@ -2100,7 +2100,7 @@ const TeachingLoadManagement = ({
           category: stagedEntityForm.category || 'Major',
           departments: stagedEntityForm.departments || [],
           department: stagedEntityForm.departments?.[0] || (stagedEntityForm.category === 'Minor' ? 'SHARED' : ''),
-          credits: Number(stagedEntityForm.credits) || 3,
+          credits: Math.max(0, Math.round(Number(stagedEntityForm.credits))) || 3,
           semester: stagedEntityForm.semester || activeSemester || '1st Semester',
           hasLecLab: Boolean(stagedEntityForm.hasLecLab),
           requiredLab: Boolean(stagedEntityForm.requiredLab),
@@ -2600,9 +2600,9 @@ const TeachingLoadManagement = ({
           </span>
         )}
         {renderSubjectStatusBadges(sub, { showSingleLec: false })}
-        {sub.credits && (
+        {sub.credits !== undefined && (
           <span className="hub-badge-credits">
-            {sub.credits}u
+            {getSubjectTotalUnits(sub)}u
           </span>
         )}
       </div>
@@ -2780,12 +2780,12 @@ const TeachingLoadManagement = ({
             <label className="hub-form-label">Units / Credits</label>
             <input
               type="number"
-              step="any"
+              step={1}
               min={0}
               max={15}
               className="hub-form-input"
-              value={form.credits ?? 3}
-              onChange={e => setNestedEditing(prev => ({ ...prev, form: { ...prev.form, credits: e.target.value === '' ? '' : Number(e.target.value) } }))}
+              value={form.credits === '' || form.credits === undefined ? '' : Math.round(Number(form.credits))}
+              onChange={e => setNestedEditing(prev => ({ ...prev, form: { ...prev.form, credits: e.target.value === '' ? '' : Math.max(0, Math.round(Number(e.target.value))) } }))}
             />
           </div>
           <div className="hub-form-field">
@@ -3113,11 +3113,12 @@ const TeachingLoadManagement = ({
             <label className="hub-form-label">Max Teaching Units (Weekly)</label>
             <input
               type="number"
-              min={1}
-              max={36}
+              step={1}
+              min={0}
+              max={50}
               className="hub-form-input"
-              value={form.maxUnits || 12}
-              onChange={e => setNestedEditing(prev => ({ ...prev, form: { ...prev.form, maxUnits: Number(e.target.value) } }))}
+              value={form.maxUnits === '' || form.maxUnits === undefined ? '' : Math.round(Number(form.maxUnits))}
+              onChange={e => setNestedEditing(prev => ({ ...prev, form: { ...prev.form, maxUnits: e.target.value === '' ? '' : Math.max(0, Math.round(Number(e.target.value))) } }))}
             />
           </div>
         </div>
@@ -3621,8 +3622,8 @@ const TeachingLoadManagement = ({
                                     {sub.code}
                                   </span>
                                   {!isOrphan && renderSubjectStatusBadges(sub)}
-                                  {sub.credits && (
-                                    <span className="hub-badge-credits">{sub.credits}u</span>
+                                  {sub.credits !== undefined && (
+                                    <span className="hub-badge-credits">{getSubjectTotalUnits(sub)}u</span>
                                   )}
                                 </div>
 
@@ -3766,9 +3767,9 @@ const TeachingLoadManagement = ({
                     }
                   });
                 });
-                assignedLoadUnits = Math.round(assignedLoadUnits * 100) / 100;
+                assignedLoadUnits = Math.round(assignedLoadUnits);
                 const profMaxU = getProfessorMaxUnits(prof, 12);
-                const isOverMax = assignedLoadUnits > profMaxU + 0.01;
+                const isOverMax = assignedLoadUnits > profMaxU;
 
                 return (
                   <div key={prof.id} className="hub-entity-card">
@@ -3993,7 +3994,7 @@ const TeachingLoadManagement = ({
                       <div className="hub-entity-title" style={{ flexWrap: 'wrap', gap: '8px' }}>
                         <strong className="hub-entity-name">{sub.code}</strong>
                         <span className="hub-entity-badge" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#059669' }}>
-                          {sub.credits} Units • {sub.category}
+                          {getSubjectTotalUnits(sub)} Units • {sub.category}
                         </span>
                         {renderSubjectStatusBadges(sub)}
                         {subDepts.length > 0 && (
@@ -4274,9 +4275,9 @@ const TeachingLoadManagement = ({
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <span className="hub-subject-code">{sub.code}</span>
                                   {renderSubjectStatusBadges(sub)}
-                                  {sub.credits && (
+                                  {sub.credits !== undefined && (
                                     <span className="hub-badge-credits">
-                                      {sub.credits}u
+                                      {getSubjectTotalUnits(sub)}u
                                     </span>
                                   )}
                                 </div>
@@ -4407,11 +4408,12 @@ const TeachingLoadManagement = ({
                       <label className="hub-form-label">Max Teaching Units (Weekly)</label>
                       <input
                         type="number"
-                        min={1}
-                        max={36}
+                        step={1}
+                        min={0}
+                        max={50}
                         className="hub-form-input"
-                        value={stagedEntityForm.maxUnits || 12}
-                        onChange={e => setStagedEntityForm(prev => ({ ...prev, maxUnits: Number(e.target.value) }))}
+                        value={stagedEntityForm.maxUnits === '' || stagedEntityForm.maxUnits === undefined ? '' : Math.round(Number(stagedEntityForm.maxUnits))}
+                        onChange={e => setStagedEntityForm(prev => ({ ...prev, maxUnits: e.target.value === '' ? '' : Math.max(0, Math.round(Number(e.target.value))) }))}
                       />
                     </div>
                   </div>
@@ -4707,12 +4709,12 @@ const TeachingLoadManagement = ({
                       <label className="hub-form-label">Credits / Units *</label>
                       <input
                         type="number"
-                        step="any"
+                        step={1}
                         min={0}
                         max={15}
                         className="hub-form-input"
-                        value={stagedEntityForm.credits ?? 3}
-                        onChange={e => setStagedEntityForm(prev => ({ ...prev, credits: e.target.value === '' ? '' : Number(e.target.value) }))}
+                        value={stagedEntityForm.credits === '' || stagedEntityForm.credits === undefined ? '' : Math.round(Number(stagedEntityForm.credits))}
+                        onChange={e => setStagedEntityForm(prev => ({ ...prev, credits: e.target.value === '' ? '' : Math.max(0, Math.round(Number(e.target.value))) }))}
                       />
                     </div>
                     <div className="hub-form-field">

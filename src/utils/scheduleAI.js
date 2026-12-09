@@ -114,7 +114,7 @@ export async function suggestProfessorMatches(professors, subjects, sections, sc
         .map(id => sectionNameById[id] || id)
         .join(', ') || 'any section';
       const max = getProfessorMaxUnits(p);
-      const used = Math.round((profLoad[p.id] || 0) * 100) / 100;
+      const used = Math.round(profLoad[p.id] || 0);
       return `- Prof "${p.name}" [ID:${p.id}] dept:${p.department || '?'}, workload:${used}/${max} units, assigned sections: [${assignedSecNames}], specializations: [${specs.join(', ')}]`;
     }).join('\n');
 
@@ -279,7 +279,7 @@ export async function resolveUnscheduledClasses(unscheduledGroups, context, _con
         { subject, section, component: g.component }
       ]);
       const max = getProfessorMaxUnits(p);
-      return projected <= max + 0.01;
+      return projected <= max;
     });
 
     return `- Group ${idx}: Subject "${subject.code}" (${subject.id})${g.component ? ` [${g.component}]` : ''}, Section "${section?.name || 'Any'}" (${section?.id || 'none'}), Meetings Needed: ${count} (${courseUnits} course units), Duration: ${g.targetDuration || subject.hoursPerMeeting || 1.5}hr. Eligible Profs within max units: [${availableProfs.map(p => p.id).join(', ')}]`;
@@ -287,7 +287,7 @@ export async function resolveUnscheduledClasses(unscheduledGroups, context, _con
 
   const profSummary = professors.map(p => {
     const max = getProfessorMaxUnits(p);
-    const used = Math.round((profLoad[p.id] || 0) * 100) / 100;
+    const used = Math.round(profLoad[p.id] || 0);
     return `- Prof "${p.name}" [${p.id}]: Load: ${used}/${max} units. Occupied: ${JSON.stringify(profOccupancy[p.id] || {})}`;
   }).join('\n');
 

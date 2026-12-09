@@ -301,7 +301,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
         projectedLoad: currentLoad,
         neededUnits: 0,
         maxUnits,
-        exceedsMax: currentLoad > maxUnits + 0.01,
+        exceedsMax: currentLoad > maxUnits,
         teachesPartnerComponent: false,
       };
     }
@@ -309,8 +309,8 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
       ...profSchedules,
       { subject: candSubject, section: candSection, component: candComponent },
     ]);
-    const neededUnits = Math.max(0, Math.round((projectedLoad - currentLoad) * 100) / 100);
-    const exceedsMax = projectedLoad > maxUnits + 0.01;
+    const neededUnits = Math.max(0, Math.round(projectedLoad - currentLoad));
+    const exceedsMax = projectedLoad > maxUnits;
     const teachesPartnerComponent = Boolean(
       candSubject?.hasLecLab &&
         candComponent &&
@@ -336,7 +336,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
   // Helper: compute a professor's remaining unit capacity from temp
   const getProfRemainingCapacity = (professor) => {
     const { maxUnits, currentLoad } = getProfLoadState(professor);
-    return Math.round((maxUnits - currentLoad) * 100) / 100;
+    return Math.round(maxUnits - currentLoad);
   };
 
   // Sort by constraint tightness: PE → Lab/FoodLab → fewest eligible rooms → fewest eligible profs → tightest capacity

@@ -1200,70 +1200,53 @@ export function findAlternativeSlots(candidate, activeSchedules, rooms, eligible
 export const DEFAULT_MAX_UNITS = 15;
 
 /**
- * Resolve a professor's configured maximum teaching load units.
+ * Resolve a professor's configured maximum teaching load units as a whole integer.
  * Preserves explicit 0 values instead of coercing 0 to DEFAULT_MAX_UNITS.
  */
 export function getProfessorMaxUnits(professor, fallback = DEFAULT_MAX_UNITS) {
-  if (!professor) return fallback;
+  if (!professor) return Math.round(fallback);
   if (professor.maxUnits !== undefined && professor.maxUnits !== null && professor.maxUnits !== '') {
     const u = Number(professor.maxUnits);
-    if (Number.isFinite(u) && u >= 0) return u;
+    if (Number.isFinite(u) && u >= 0) return Math.round(u);
   }
   if (professor.maxHours !== undefined && professor.maxHours !== null && professor.maxHours !== '') {
     const h = Number(professor.maxHours);
-    if (Number.isFinite(h) && h >= 0) return h;
+    if (Number.isFinite(h) && h >= 0) return Math.round(h);
   }
-  return fallback;
+  return Math.round(fallback);
 }
 
 /**
- * Canonical total units (credits) for a subject as configured in the system.
+ * Canonical whole-number total units (credits) for a subject.
+ * Normalizes 2h/3h Lec & Lab legacy 4.25 values to 3 whole units,
+ * 3h/6h Lec & Lab legacy 7.5 values to 5 whole units, and rounds any
+ * other fractional value to the nearest whole integer.
  */
 export function getSubjectTotalUnits(subject) {
   if (!subject) return 3;
   const raw = subject.totalUnits ?? subject.baseCredits ?? subject.credits ?? subject.units;
   if (raw === '' || raw === null || raw === undefined) return 3;
   const creds = Number(raw);
-  return Number.isFinite(creds) && creds >= 0 ? creds : 3;
+  if (!Number.isFinite(creds) || creds < 0) return 3;
+  if (Math.abs(creds - 4.25) < 0.01) return 3;
+  if (Number(subject.lectureHours) === 3 && Number(subject.labHours) === 6 && Math.abs(creds - 7.5) < 0.01) {
+    return 5;
+  }
+  return Math.round(creds);
 }
 
 /**
- * Canonical unit calculation for a subject or split Lec/Lab component.
- * Uses CapSU teaching-load weighting (1.0 per lecture hr, 0.75 per lab hr)
- * scaled to the subject's configured total units so Lecture + Laboratory === totalUnits
- * and Laboratory is never starved to 1 unit on 2h/3h courses.
+ * Canonical whole-number unit value for a subject or Lec/Lab session.
+ * Always returns whole-number course units without decimals.
  */
-export function getSubjectComponentUnits(subject, component) {
-  if (!subject) return 3;
-  const totalUnits = getSubjectTotalUnits(subject);
-  if (!subject.hasLecLab || !component || (component !== 'Lecture' && component !== 'Laboratory')) {
-    return totalUnits;
-  }
-
-  const lecHours = Number(subject.lectureHours) || 2;
-  const labHours = Number(subject.labHours) || 3;
-  if (lecHours <= 0) return component === 'Laboratory' ? totalUnits : 0;
-  if (labHours <= 0) return component === 'Lecture' ? totalUnits : 0;
-
-  if (Math.abs(totalUnits - (lecHours + labHours)) < 0.01) {
-    return component === 'Lecture' ? lecHours : labHours;
-  }
-
-  const weightedLec = lecHours;
-  const weightedLab = labHours * 0.75;
-  const weightedTotal = weightedLec + weightedLab;
-  const lecUnits = weightedTotal > 0
-    ? Number((totalUnits * (weightedLec / weightedTotal)).toFixed(2))
-    : Number((totalUnits / 2).toFixed(2));
-  const labUnits = Number(Math.max(0, totalUnits - lecUnits).toFixed(2));
-  return component === 'Lecture' ? lecUnits : labUnits;
+export function getSubjectComponentUnits(subject) {
+  return getSubjectTotalUnits(subject);
 }
 
 /**
- * Compute total teaching load units for a professor's schedules.
+ * Compute total whole-number teaching load units for a professor's schedules.
  * Each unique (subject, section) class taught by the professor counts once at the
- * subject's configured total units (whether scheduled as Lecture, Laboratory, or both),
- * preventing both partial 1-unit undercounting and Lec+Lab double-counting.
+ * subject's whole-number total units (whether scheduled as Lecture, Laboratory, or both).
  */
 export function computeProfessorWorkloadUnits(profSchedules = []) {
   const assignmentMap = new Map();
@@ -1281,7 +1264,7 @@ export function computeProfessorWorkloadUnits(profSchedules = []) {
   for (const units of assignmentMap.values()) {
     total += units;
   }
-  return Math.round(total * 100) / 100;
+  return Math.round(total);
 }
 
 /**

@@ -238,7 +238,7 @@ const QuickCreateModal = ({
         code,
         name,
         department: subjectData.departments?.[0] || (subjectData.category === 'Minor' ? 'SHARED' : ''),
-        credits: Number(subjectData.credits) || 3,
+        credits: Math.max(0, Math.round(Number(subjectData.credits))) || 3,
         hoursPerMeeting: Number(subjectData.hoursPerMeeting) || 1.5,
         requiredLab: Boolean(subjectData.requiredLab),
         isFoodLab: Boolean(subjectData.isFoodLab),
@@ -335,7 +335,7 @@ const QuickCreateModal = ({
         firstName,
         lastName,
         name: combinedName,
-        maxUnits: Number(facultyData.maxUnits) || 12
+        maxUnits: Math.max(0, Math.round(Number(facultyData.maxUnits))) || 12
       };
 
       await setDoc(doc(db, 'professors', newId), payload);
@@ -456,10 +456,11 @@ const QuickCreateModal = ({
                   <label className="quick-form-label">Total Units</label>
                   <input
                     type="number"
-                    step="any"
+                    step={1}
+                    min={0}
                     className="quick-form-input"
-                    value={subjectData.credits}
-                    onChange={e => setSubjectData({ ...subjectData, credits: e.target.value })}
+                    value={subjectData.credits === '' || subjectData.credits === undefined ? '' : Math.round(Number(subjectData.credits))}
+                    onChange={e => setSubjectData({ ...subjectData, credits: e.target.value === '' ? '' : Math.max(0, Math.round(Number(e.target.value))) })}
                   />
                 </div>
               </div>
@@ -810,9 +811,11 @@ const QuickCreateModal = ({
                   <label className="quick-form-label">Max Teaching Units</label>
                   <input
                     type="number"
+                    step={1}
+                    min={0}
                     className="quick-form-input"
-                    value={facultyData.maxUnits}
-                    onChange={e => setFacultyData({ ...facultyData, maxUnits: Number(e.target.value) })}
+                    value={facultyData.maxUnits === '' || facultyData.maxUnits === undefined ? '' : Math.round(Number(facultyData.maxUnits))}
+                    onChange={e => setFacultyData({ ...facultyData, maxUnits: e.target.value === '' ? '' : Math.max(0, Math.round(Number(e.target.value))) })}
                   />
                 </div>
               </div>

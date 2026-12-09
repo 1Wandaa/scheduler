@@ -30,7 +30,12 @@ import {
   SEED_VERSION,
 } from '../config/initialData';
 import { SEMESTERS, SCHOOL_YEARS, PROGRAM_DEPARTMENTS } from '../config/constants';
-import { isStandardOneAndHalfHourClass, parseTimeToMinutes } from '../utils/scheduleUtils';
+import {
+  isStandardOneAndHalfHourClass,
+  parseTimeToMinutes,
+  getSubjectTotalUnits,
+  getProfessorMaxUnits,
+} from '../utils/scheduleUtils';
 
 /**
  * Normalize a section's program name into a short department code
@@ -349,6 +354,53 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
           });
           console.log(`Synced 1st Semester SY 2026-2027 subjects and professor specializations (${ops.length} updates).`);
         }
+
+        // One-time non-destructive normalization of fractional subject credits (e.g. 4.25 -> 3, 7.5 -> 5)
+        // and fractional professor maxUnits to clean whole numbers.
+        const wholeUnitsDoc = await getDoc(doc(db, 'meta', 'wholeUnitsNormalize_v1'));
+        if (!wholeUnitsDoc.exists()) {
+          const [subjSnapNorm, profSnapNorm] = await Promise.all([
+            getDocs(collection(db, 'subjects')),
+            getDocs(collection(db, 'professors')),
+          ]);
+          const normOps = [];
+
+          subjSnapNorm.docs.forEach((d) => {
+            const data = d.data();
+            const normalizedCredits = getSubjectTotalUnits(data);
+            const rawCredits = Number(data.credits);
+            const rawUnits = data.units !== undefined ? Number(data.units) : normalizedCredits;
+            if (!Number.isInteger(rawCredits) || rawCredits !== normalizedCredits || !Number.isInteger(rawUnits)) {
+              const patch = { credits: normalizedCredits };
+              if (data.units !== undefined) patch.units = normalizedCredits;
+              normOps.push({ ref: d.ref, patch });
+            }
+          });
+
+          profSnapNorm.docs.forEach((d) => {
+            const data = d.data();
+            if (data.maxUnits !== undefined && data.maxUnits !== null && data.maxUnits !== '') {
+              const rawMax = Number(data.maxUnits);
+              const normalizedMax = getProfessorMaxUnits(data);
+              if (!Number.isInteger(rawMax) || rawMax !== normalizedMax) {
+                normOps.push({ ref: d.ref, patch: { maxUnits: normalizedMax } });
+              }
+            }
+          });
+
+          const BATCH_LIMIT = 450;
+          for (let i = 0; i < normOps.length; i += BATCH_LIMIT) {
+            const chunk = normOps.slice(i, i + BATCH_LIMIT);
+            const b = writeBatch(db);
+            chunk.forEach(({ ref, patch }) => b.update(ref, patch));
+            await b.commit();
+          }
+
+          await setDoc(doc(db, 'meta', 'wholeUnitsNormalize_v1'), {
+            normalizedAt: new Date().toISOString(),
+            updatedCount: normOps.length,
+          });
+        }
       } catch (err) {
         console.error('Data initialization failed:', err);
       }
@@ -372,12 +424,34 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
     });
 
     const unsubProfs = onSnapshot(collection(db, 'professors'), (snap) => {
-      setProfessors(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
+      setProfessors(
+        snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            ...data,
+            ...(data.maxUnits !== undefined && data.maxUnits !== null && data.maxUnits !== ''
+              ? { maxUnits: getProfessorMaxUnits(data) }
+              : {}),
+            id: d.id,
+          };
+        })
+      );
       checkAllLoaded('professors');
     });
 
     const unsubSubj = onSnapshot(collection(db, 'subjects'), (snap) => {
-      setSubjects(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
+      setSubjects(
+        snap.docs.map((d) => {
+          const data = d.data();
+          const wholeCredits = getSubjectTotalUnits(data);
+          return {
+            ...data,
+            credits: wholeCredits,
+            ...(data.units !== undefined ? { units: wholeCredits } : {}),
+            id: d.id,
+          };
+        })
+      );
       checkAllLoaded('subjects');
     });
 

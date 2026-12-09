@@ -376,7 +376,7 @@ export function computeTeachingAssignments(schedules = []) {
     };
   });
   const totalUnitsRaw = uniqueAssignments.reduce((sum, a) => sum + Number(a.unit || 0), 0);
-  const totalUnits = Number.isInteger(totalUnitsRaw) ? totalUnitsRaw : Number(totalUnitsRaw.toFixed(2));
+  const totalUnits = Math.round(totalUnitsRaw);
   const totalLecHours = uniqueAssignments.reduce((sum, a) => sum + Number(a.lecHours || 0), 0);
   const totalLabHours = uniqueAssignments.reduce((sum, a) => sum + Number(a.labHours || 0), 0);
   const totalHoursDisplay = uniqueAssignments.length === 0

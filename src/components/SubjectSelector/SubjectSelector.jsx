@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { DEPARTMENTS, getDeptColor, PROGRAM_DEPARTMENTS } from '../../config/constants';
 import { getSubjectDepts } from '../SubjectTable/SubjectTable';
 import AutocompleteMultiSelect from '../AutocompleteMultiSelect/AutocompleteMultiSelect';
+import { getSubjectTotalUnits } from '../../utils/scheduleUtils';
 
 /**
  * Normalizes program name or department code to standard department code.
@@ -122,8 +123,8 @@ const SubjectSelector = ({
 
   // Calculate total units of selected subjects
   const selectedDetails = useMemo(() => {
-    const totalCredits = selectedSubjectObjects.reduce((sum, s) => sum + (Number(s.credits) || 3), 0);
-    return { count: selectedSubjectObjects.length, totalCredits };
+    const totalCredits = selectedSubjectObjects.reduce((sum, s) => sum + getSubjectTotalUnits(s), 0);
+    return { count: selectedSubjectObjects.length, totalCredits: Math.round(totalCredits) };
   }, [selectedSubjectObjects]);
 
   // Check if all recommended are selected
@@ -225,7 +226,7 @@ const SubjectSelector = ({
         )}
 
         <span style={{ fontSize: '0.70rem', padding: '1px 6px', borderRadius: '4px', background: 'rgba(86, 69, 238, 0.08)', color: 'var(--accent-primary)', fontWeight: '700', flexShrink: 0 }}>
-          {sub.credits || 3}u
+          {getSubjectTotalUnits(sub)}u
         </span>
       </div>
     );
@@ -385,9 +386,9 @@ const SubjectSelector = ({
                       <strong style={{ fontSize: '0.82rem', color: isOrphan ? '#dc2626' : 'var(--accent-dark, #0f172a)' }}>
                         {isOrphan ? `⚠️ ${sub.code}` : sub.code}
                       </strong>
-                      {sub.credits && (
+                      {sub.credits !== undefined && (
                         <span style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: '4px', background: 'rgba(86, 69, 238, 0.08)', color: 'var(--accent-primary, #5645ee)', fontWeight: '600' }}>
-                          {sub.credits}u
+                          {getSubjectTotalUnits(sub)}u
                         </span>
                       )}
                       {sub.requiredLab && (

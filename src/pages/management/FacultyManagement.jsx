@@ -521,7 +521,15 @@ const FacultyManagement = ({ professors, subjects = [], rooms = [], sections = [
               })()}
               <div className="form-group" style={{ width: '100px' }}>
                 <label className="form-label">Max Units</label>
-                <input type="number" step="any" className="form-input" value={formData.maxUnits} onChange={e => setFormData({ ...formData, maxUnits: e.target.value === '' ? '' : Number(e.target.value) })} style={{ textAlign: 'center' }} />
+                <input
+                  type="number"
+                  step={1}
+                  min={0}
+                  className="form-input"
+                  value={formData.maxUnits === '' || formData.maxUnits === undefined ? '' : Math.round(Number(formData.maxUnits))}
+                  onChange={e => setFormData({ ...formData, maxUnits: e.target.value === '' ? '' : Math.max(0, Math.round(Number(e.target.value))) })}
+                  style={{ textAlign: 'center' }}
+                />
               </div>
             </div>
 

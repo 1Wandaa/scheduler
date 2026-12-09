@@ -615,7 +615,7 @@ function AutoScheduler({
           }
         });
       });
-      const roundedUnits = Math.round(totalPlannedUnits * 100) / 100;
+      const roundedUnits = Math.round(totalPlannedUnits);
       const maxUnits = getProfessorMaxUnits(prof);
       return {
         isReady: true,
