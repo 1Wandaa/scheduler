@@ -882,50 +882,182 @@
    MOBILE RESPONSIVENESS
    ========================================= */
 @media (max-width: 768px) {
+  .card.autosched-container,
   .autosched-container {
-    padding: 1rem;
+    padding: 14px !important;
+    margin-bottom: 12px;
   }
 
   .autosched-header {
     flex-direction: column;
     align-items: flex-start;
+    gap: 10px;
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+  }
+
+  .autosched-header > div:first-child {
+    align-items: flex-start !important;
+    gap: 10px !important;
+    width: 100%;
+  }
+
+  .autosched-header-title {
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .autosched-header-icon {
+    margin-top: 2px;
+  }
+
+  .autosched-header h2 {
+    font-size: 1.12rem;
+    line-height: 1.25;
+  }
+
+  .autosched-header p {
+    font-size: 0.8rem;
+    line-height: 1.35;
+  }
+
+  .autosched-term-badge {
+    padding: 5px 10px;
+    font-size: 0.76rem;
   }
 
   .autosched-form-row {
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .autosched-form-row .form-group {
+    flex: 0 0 auto !important;
+    width: 100%;
+    margin-bottom: 0;
+  }
+
+  .autosched-form-row .form-label {
+    margin-bottom: 5px;
+    font-size: 0.76rem;
+  }
+
+  .autosched-form-row .form-select {
+    padding: 10px 12px;
+    font-size: 16px;
+  }
+
+  .autosched-constraints-panel {
+    padding: 12px;
+    margin-bottom: 14px;
+  }
+
+  .autosched-constraints-title {
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    font-size: 0.76rem;
   }
 
   .autosched-constraints-grid {
     grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .autosched-constraint-item {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .autosched-constraint-item strong {
+    font-size: 0.82rem;
+  }
+
+  .autosched-constraint-item span {
+    font-size: 0.74rem;
+    line-height: 1.35;
+  }
+
+  .autosched-schedule-type-section {
+    margin-bottom: 14px;
+  }
+
+  .autosched-section-label {
+    font-size: 0.76rem;
+    margin-bottom: 6px;
   }
 
   .segmented-control {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     width: 100%;
   }
 
   .segmented-btn {
-    width: 100%;
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 8px 10px;
+    font-size: 0.8rem;
     text-align: center;
+  }
+
+  .autosched-schedule-callout {
+    margin-top: 8px;
+    padding: 8px 10px;
+    font-size: 0.76rem;
+    line-height: 1.4;
+  }
+
+  .autosched-preflight-card {
+    padding: 10px 12px;
+    margin-bottom: 14px;
+    gap: 8px;
+    font-size: 0.8rem;
   }
 
   .autosched-actions-row {
     flex-direction: column;
+    gap: 8px;
+    margin-bottom: 8px;
   }
 
   .autosched-actions-row button {
     width: 100%;
   }
 
+  .autosched-secondary-actions {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .autosched-secondary-actions .btn-danger-outline,
+  .autosched-btn-cancel {
+    flex: 0 0 auto;
+    width: 100%;
+    white-space: normal;
+  }
+
+  .autosched-results-wrapper {
+    margin-top: 18px;
+    padding-top: 14px;
+  }
+
   .autosched-results-actions {
     flex-direction: column;
     align-items: stretch;
+    gap: 8px;
+    padding: 10px;
+    margin-bottom: 14px;
   }
 
   .autosched-search-wrapper {
+    flex: 0 0 auto;
     width: 100%;
+  }
+
+  .autosched-search-input {
+    font-size: 16px;
   }
 
   .autosched-action-buttons {
@@ -939,6 +1071,20 @@
 
   .autosched-kpi-bar {
     grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  .autosched-kpi-card {
+    padding: 10px 12px;
+  }
+
+  .autosched-kpi-card .kpi-value {
+    font-size: 1.2rem;
+  }
+
+  .result-section {
+    margin-bottom: 16px;
   }
 
   .prescription-card-header {
@@ -950,5 +1096,17 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
+  }
+}
+
+@media (max-width: 480px) {
+  .card.autosched-container,
+  .autosched-container {
+    padding: 12px !important;
+  }
+
+  .segmented-btn {
+    padding: 7px 6px;
+    font-size: 0.76rem;
   }
 }
