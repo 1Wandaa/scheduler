@@ -307,8 +307,8 @@ RULES FOR RESOLVING CONFLICTS:
 4. Meeting Count & Friday Overflow: If a group needs "Meetings Needed: 2", prefer Monday↔Wednesday or Tuesday↔Thursday partner days when available; if Monday–Thursday partner days are full, schedule overflow sessions on Friday (e.g. Wednesday↔Friday, Tuesday↔Friday, Monday↔Friday, or Friday slots).
 5. Provide a 'prescriptionNote' for each entry explaining how the placement was resolved (e.g. "Placed in SHARED room to avoid conflict" or "Used Friday overflow slot").
 6. LUNCH BREAK (11:30 AM - 12:30 PM): No class may be scheduled during 11:30 AM to 12:30 PM. A class MUST NOT start at a time slot where its duration would extend past 11:30 AM. Time slot id 10 (11:30-12:00) and id 19 (12:00-12:30) are lunch break slots and MUST NEVER be used. Classes in the morning must end by 11:30 AM (e.g. 10:00-11:30) or start at 12:30 PM (time slot id 11) or later in the afternoon. Do NOT use any time slot that would cause the class to span across or occupy the lunch break.
-7. EARLIEST START (7:30 AM): Classes are NOT allowed to start at 7:00 AM. You MUST NOT use time slot id 1 (7:00 - 7:30). The earliest allowed start time is 7:30 AM (time slot id 2).
-8. PE SUBJECTS: Physical Education (PE) subjects (subject code starting with "PE") MUST NOT be scheduled in the first period (7:30 AM, time slot id 2).
+7. OPERATING HOURS (7:00 AM - 6:00 PM) & MORNING PRIORITY: Prefer morning (7:00 AM - 11:30 AM) and regular afternoon (12:30 PM - 5:00 PM) slots. Treat 5:00 PM - 6:00 PM (time slot id 21/22) strictly as a last resort when no earlier slot is free. NEVER place a 1-hour class or a single-subject professor on Friday 5:00 PM - 6:00 PM when any morning or regular daytime slot is available without conflict.
+8. PE SUBJECTS: Physical Education (PE) subjects (subject code starting with "PE") MUST NOT be scheduled in the first period (7:00 AM / 7:30 AM, time slot id 1 or 2).
 
 AVAILABLE TIME SLOTS:
 ${timeSlotsSummary}

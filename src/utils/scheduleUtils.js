@@ -1487,7 +1487,16 @@ export function getSmartScheduleRecommendations({
               if (subject.requiredLab && (!isLecLab || comp !== 'Lecture') && room.hasComputers) score += 20;
               if (subject.isFoodLab && (!isLecLab || comp !== 'Lecture') && room.isFoodLab) score += 20;
               const slotIdx = getTimeSlotIndex(timeSlot, scheduleMode);
-              if (slotIdx >= 1 && slotIdx <= 6) score += 10;
+              const tsRange = getScheduleTimeRange({ timeSlot, hours: targetDuration, subject, component: isLecLab ? comp : undefined }, scheduleMode);
+              if (tsRange.end > 0 && tsRange.end <= 690) score += 15;
+              else if (slotIdx >= 1 && slotIdx <= 6) score += 10;
+              if (tsRange.end > 1020) {
+                score -= 50;
+                if (pairNorm.includes('Friday')) score -= 35;
+              }
+              if (meetingsNeeded === 1 && targetDuration <= 1.5 && pairNorm.length === 1 && pairNorm[0] === 'Friday') {
+                score -= 15;
+              }
 
               const timeLabel = getMeetingTimeLabel(timeSlot, targetDuration, scheduleMode) || timeSlot.label;
               const dayLabel = pairNorm.map(d => d.slice(0, 3)).join(' / ');

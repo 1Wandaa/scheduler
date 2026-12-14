@@ -40,7 +40,11 @@ import { resolveUnscheduledClasses } from '../utils/scheduleAI';
 function yieldToMain() {
   return new Promise((resolve) => {
     const ch = new MessageChannel();
-    ch.port1.onmessage = () => resolve();
+    ch.port1.onmessage = () => {
+      ch.port1.close();
+      ch.port2.close();
+      resolve();
+    };
     ch.port2.postMessage(null);
   });
 }
@@ -353,14 +357,96 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
       const aPE = (a.subject?.code || '').toUpperCase().startsWith('PE') ? 1 : 0;
       const bPE = (b.subject?.code || '').toUpperCase().startsWith('PE') ? 1 : 0;
       if (aPE !== bPE) return bPE - aPE;
-      const aLab = (a.subject?.requiredLab || a.subject?.isFoodLab) ? 1 : 0;
-      const bLab = (b.subject?.requiredLab || b.subject?.isFoodLab) ? 1 : 0;
+      const aLab = a.component !== 'Lecture' && (a.subject?.requiredLab || a.subject?.isFoodLab) ? 1 : 0;
+      const bLab = b.component !== 'Lecture' && (b.subject?.requiredLab || b.subject?.isFoodLab) ? 1 : 0;
       if (aLab !== bLab) return bLab - aLab;
+      // Place multi-meeting paired classes ahead of short 1-meeting non-PE/non-Lab classes
+      // so 1-hour single sessions fit cleanly around finished Mon–Wed / Tue–Thu pairs without breaking them
+      const aShortSingle = a.count === 1 && (a.targetDuration || a.subject?.hoursPerMeeting || 1.5) <= 1.5 ? 1 : 0;
+      const bShortSingle = b.count === 1 && (b.targetDuration || b.subject?.hoursPerMeeting || 1.5) <= 1.5 ? 1 : 0;
+      if (aShortSingle !== bShortSingle) return aShortSingle - bShortSingle;
       if (a._eligibleRooms !== b._eligibleRooms) return a._eligibleRooms - b._eligibleRooms;
       if (a._eligibleProfs !== b._eligibleProfs) return a._eligibleProfs - b._eligibleProfs;
       if (a._totalCapacity !== b._totalCapacity) return a._totalCapacity - b._totalCapacity;
       return 0;
     });
+
+  // Precompute each professor's workload profile across the term (existing schedules,
+  // current run groups, and campus-wide enrollments) so single-subject / light-load
+  // professors are recognized reliably in all modes (full, section, faculty, room).
+  const profProfileMap = new Map();
+  {
+    const profClassKeys = new Map();
+    const profSubjectKeys = new Map();
+    const recordProfAssignment = (profId, sub, sec) => {
+      if (!profId || !sub) return;
+      const pid = String(profId);
+      const subKey = String(sub.id || sub.code || sub.name || 'x').trim().toLowerCase();
+      const secKey = String(sec?.id || sec?.name || 'none').trim().toLowerCase();
+      let classSet = profClassKeys.get(pid);
+      if (!classSet) {
+        classSet = new Set();
+        profClassKeys.set(pid, classSet);
+      }
+      classSet.add(`${subKey}__${secKey}`);
+
+      let subSet = profSubjectKeys.get(pid);
+      if (!subSet) {
+        subSet = new Set();
+        profSubjectKeys.set(pid, subSet);
+      }
+      subSet.add(subKey);
+    };
+
+    for (const s of activeSchedules || []) {
+      if (s?.professor?.id && s?.subject) {
+        recordProfAssignment(s.professor.id, s.subject, s.section);
+      }
+    }
+
+    const runSemesters = new Set(
+      allGroups.map((g) => g.subject?.semester).filter((sem) => sem && sem !== 'Both')
+    );
+
+    for (const g of allGroups) {
+      const elig = fixedProfessor ? [fixedProfessor] : getEligibleProfs(professors, g.subject, g.section, constraints);
+      for (const p of elig) {
+        recordProfAssignment(p.id, g.subject, g.section);
+      }
+    }
+
+    if (Array.isArray(context.sections) && Array.isArray(context.subjects)) {
+      for (const sec of context.sections) {
+        const seen = new Set();
+        for (const subRef of sec.subjects || []) {
+          const sub = context.subjects.find((su) => su.id === subRef || su.code === subRef);
+          if (!sub || seen.has(String(sub.id))) continue;
+          seen.add(String(sub.id));
+          if (runSemesters.size > 0 && sub.semester && sub.semester !== 'Both' && !runSemesters.has(sub.semester)) {
+            continue;
+          }
+          const elig = getEligibleProfessors(professors, sub, sec);
+          for (const p of elig) {
+            recordProfAssignment(p.id, sub, sec);
+          }
+        }
+      }
+    }
+
+    for (const p of professors || []) {
+      const pid = String(p.id);
+      const expectedClassCount = profClassKeys.get(pid)?.size || 0;
+      const expectedSubjectCount = profSubjectKeys.get(pid)?.size || 0;
+      const maxUnits = getProfessorMaxUnits(p);
+      const specCount = Array.isArray(p.specialization) ? p.specialization.length : 0;
+      profProfileMap.set(pid, {
+        expectedClassCount,
+        expectedSubjectCount,
+        isSingleSubjectProf: expectedClassCount <= 1 || (expectedSubjectCount <= 1 && maxUnits <= 3) || (maxUnits <= 3 && specCount <= 1),
+        isLightLoadProf: expectedClassCount <= 2 || maxUnits <= 3,
+      });
+    }
+  }
 
   const placedKeys = new Set();
   const totalGroups = allGroups.length;
@@ -519,20 +605,40 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
     const validPlacements = [];
     const secIdStr = section?.id != null ? String(section.id) : '';
     const targetHours = group.targetDuration || subject?.hoursPerMeeting || 1.5;
+    const isShortSingleMeeting = count === 1 && targetHours <= 1.5;
+
+    // Helper: detect if the gap between two slot ranges is purely the mandatory lunch break
+    const isLunchOnlyGap = (earlierEndIdx, laterStartIdx) => {
+      if (laterStartIdx <= earlierEndIdx + 1) return false;
+      for (let idx = earlierEndIdx + 1; idx < laterStartIdx; idx++) {
+        if (!isLunchSlot(ACTIVE_TIME_SLOTS[idx])) return false;
+      }
+      return true;
+    };
 
     // Fast single-day score computed once per free day
     const computeSingleDayScore = (day, slotMeta, candidateTimeSlot, candidateRoom, candidateProf) => {
       let score = 0;
       const startIdx = slotMeta.startIdx;
       const endIdx = slotMeta.endIdx;
+      const effectiveDuration = (slotMeta.end - slotMeta.start) / 60;
       const profIdStr = String(candidateProf.id);
       const roomIdStr = String(candidateRoom.id);
+      const profProfile = profProfileMap.get(profIdStr);
+      const isSingleSubjectProf = Boolean(profProfile?.isSingleSubjectProf);
+      const isFriday = day === 'Friday';
+      const isMorning = slotMeta.end <= 690; // Ends at or before 11:30 AM
+      const isLateAfternoon = slotMeta.start >= 930 && slotMeta.end <= 1020; // 3:30 PM – 5:00 PM
+      const extendsPastFivePm = slotMeta.end > 1020; // Extends into 5:00 PM – 6:00 PM overflow band
+      const startsAtFivePmOrLater = slotMeta.start >= 1020;
 
       const dayScheds = tempByDay.get(day);
       let secCount = 0;
       let secAdjacent = false;
       let secGaps = 0;
+      let profDayCount = 0;
       let profAdjacent = false;
+      let profSameHalfDay = false;
       let profGaps = 0;
       let roomAdjacent = false;
       let roomGaps = 0;
@@ -547,52 +653,128 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
             secCount++;
             if (sEnd === startIdx - 1 || sStart === endIdx + 1) secAdjacent = true;
             else {
-              const gap = sStart > endIdx ? sStart - endIdx - 1 : startIdx - sEnd - 1;
-              if (gap === 1) secGaps -= 50;
-              else if (gap === 2) secGaps -= 10;
+              const earlierEnd = sStart > endIdx ? endIdx : sEnd;
+              const laterStart = sStart > endIdx ? sStart : startIdx;
+              if (!isLunchOnlyGap(earlierEnd, laterStart)) {
+                const gap = laterStart - earlierEnd - 1;
+                if (gap === 1) secGaps -= 50;
+                else if (gap === 2) secGaps -= 10;
+              }
             }
           }
           if (String(s.professor?.id) === profIdStr) {
+            profDayCount++;
+            const sRange = getCachedRange(s);
+            const sIsMorning = sRange.end > 0 && sRange.end <= 690;
+            if (sIsMorning === isMorning) profSameHalfDay = true;
             if (sEnd === startIdx - 1 || sStart === endIdx + 1) profAdjacent = true;
             else {
-              const gap = sStart > endIdx ? sStart - endIdx - 1 : startIdx - sEnd - 1;
-              if (gap === 1) profGaps -= 30;
+              const earlierEnd = sStart > endIdx ? endIdx : sEnd;
+              const laterStart = sStart > endIdx ? sStart : startIdx;
+              if (!isLunchOnlyGap(earlierEnd, laterStart)) {
+                const gap = laterStart - earlierEnd - 1;
+                if (gap === 1) profGaps -= 30;
+                else if (gap >= 6) profGaps -= 15;
+              }
             }
           }
           if (String(s.room?.id) === roomIdStr) {
             if (sEnd === startIdx - 1 || sStart === endIdx + 1) roomAdjacent = true;
             else {
-              const gap = sStart > endIdx ? sStart - endIdx - 1 : startIdx - sEnd - 1;
-              if (gap === 1) roomGaps -= 20;
+              const earlierEnd = sStart > endIdx ? endIdx : sEnd;
+              const laterStart = sStart > endIdx ? sStart : startIdx;
+              if (!isLunchOnlyGap(earlierEnd, laterStart)) {
+                const gap = laterStart - earlierEnd - 1;
+                if (gap === 1) roomGaps -= 20;
+              }
             }
           }
         }
       }
 
+      // 1. Section compactness (do not reward opening a brand-new empty Friday)
       if (secAdjacent) score += 30;
-      if (secCount === 0) score += 10;
+      if (secCount === 0 && !isFriday) score += 10;
       score += secGaps;
 
+      // 2. Professor compactness & same-day consolidation
       if (profAdjacent) score += 20;
+      if (profDayCount > 0 && profSameHalfDay && profDayCount < 4) score += 10;
       score += profGaps;
 
+      // 3. Room utilization compactness
       if (roomAdjacent) score += 15;
       score += roomGaps;
 
-      score -= (startIdx * 0.5);
+      // 4. Time-of-day ergonomics
+      // Smooth preference for earlier start times
+      score -= (startIdx * 0.75);
 
+      const isSoloOrShortProf = profDayCount === 0 && (isSingleSubjectProf || isShortSingleMeeting);
+
+      // Morning preference (7:00 AM – 11:30 AM)
+      if (isMorning) {
+        score += 12;
+        if (isSoloOrShortProf) {
+          score += 18;
+        }
+      }
+
+      // Avoid stranding a solo / one-subject / 1-hour professor in late afternoon (3:30–5:00 PM)
+      // when earlier daytime or morning slots are conflict-free
+      if (isLateAfternoon) {
+        if (isFriday) score -= 15;
+        if (isSoloOrShortProf) score -= 25;
+      }
+
+      // Treat 5:00 PM – 6:00 PM strictly as an overflow slot (soft penalty, never a preference)
+      if (extendsPastFivePm) {
+        score -= 60;
+        if (startsAtFivePmOrLater) score -= 15;
+        if (isFriday) score -= 45;
+        if (isSoloOrShortProf) score -= 30;
+      }
+
+      // Avoid stranding a short single-meeting or single-subject class alone on an otherwise empty Friday
+      if (isFriday && count === 1 && (isShortSingleMeeting || isSingleSubjectProf) && secCount === 0 && profDayCount === 0) {
+        score -= 20;
+      }
+
+      // 5. Standard institutional ISO period alignment (daytime 7:00 AM – 5:00 PM only)
       const candidateSlotId = Number(candidateTimeSlot.id);
-      if (targetHours === 1.5) {
+      if (Math.abs(effectiveDuration - 1.5) < 0.05) {
+        // Standard 1.5-hour blocks: 7:00, 8:30, 10:00, 12:30, 2:00, 3:30
         if (candidateSlotId === 1 || candidateSlotId === 4 || candidateSlotId === 7 || candidateSlotId === 11 || candidateSlotId === 14 || candidateSlotId === 17) {
           score += 25;
         }
-      } else if (targetHours >= 2.5) {
+      } else if (effectiveDuration >= 2.5 - 0.05) {
+        // Standard long lab/block starts: 7:00, 8:30, 12:30, 2:00 (and 7:30 secondary)
         if (candidateSlotId === 1 || candidateSlotId === 4 || candidateSlotId === 11 || candidateSlotId === 14) {
           score += 25;
+        } else if (candidateSlotId === 2) {
+          score += 15;
         }
-      } else if (targetHours === 1.0 && candidateSlotId === 21) {
-        score += 20;
+      } else if (Math.abs(effectiveDuration - 2.0) < 0.05) {
+        // Clean 2-hour daytime blocks: 7:00, 8:00, 8:30, 9:30, 12:30, 1:30, 2:00, 3:00
+        if (candidateSlotId === 1 || candidateSlotId === 3 || candidateSlotId === 4 || candidateSlotId === 6 || candidateSlotId === 11 || candidateSlotId === 13 || candidateSlotId === 14 || candidateSlotId === 16) {
+          score += 20;
+        }
+      } else if (Math.abs(effectiveDuration - 1.0) < 0.05) {
+        // Clean 1-hour daytime blocks contained within a single ISO 1.5-hour period (never 5:00–6:00 PM)
+        if (candidateSlotId === 1 || candidateSlotId === 4 || candidateSlotId === 7 || candidateSlotId === 11 || candidateSlotId === 14 || candidateSlotId === 17) {
+          score += 25;
+        } else if (candidateSlotId === 2 || candidateSlotId === 5 || candidateSlotId === 8 || candidateSlotId === 12 || candidateSlotId === 15 || candidateSlotId === 18) {
+          score += 20;
+        }
+      } else if (Math.abs(effectiveDuration - 0.5) < 0.05) {
+        // Clean 30-min daytime slots aligned to ISO block boundaries (never 5:00–6:00 PM)
+        if (candidateSlotId === 1 || candidateSlotId === 4 || candidateSlotId === 7 || candidateSlotId === 11 || candidateSlotId === 14 || candidateSlotId === 17) {
+          score += 15;
+        } else if (candidateSlotId === 3 || candidateSlotId === 6 || candidateSlotId === 9 || candidateSlotId === 13 || candidateSlotId === 16 || candidateSlotId === 20) {
+          score += 12;
+        }
       }
+
       return score;
     };
 
@@ -656,7 +838,7 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
             if (friFullMeta && isSlotFree(room, professor, subject, section, 'Friday', timeSlot, totalFridayHours, group.component, friFullMeta)) {
               const friSingleScore = computeSingleDayScore('Friday', friFullMeta, timeSlot, room, professor);
               const friSlotId = Number(timeSlot.id);
-              const cleanBlockBonus = (friSlotId === 2 || friSlotId === 4 || friSlotId === 11 || friSlotId === 14) ? 20 : 0;
+              const cleanBlockBonus = (friSlotId === 1 || friSlotId === 2 || friSlotId === 4 || friSlotId === 11 || friSlotId === 14) ? 20 : 0;
               const fullFridayScore = profRoomBonus + (friSingleScore * 2) + 20 + cleanBlockBonus;
               validPlacements.push({
                 type: 'friday-block',
@@ -721,9 +903,12 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
           // Single-meeting placement & Friday overflow / fallback pairs when !usePairsOnly
           if (!usePairsOnly) {
             if (count === 1) {
+              const isLongBlock = targetHours >= 2.0;
+              const profProfile = profProfileMap.get(String(professor.id));
+              const preferFridayForLongBlock = hasFridayInMode && isLongBlock && !profProfile?.isSingleSubjectProf;
               for (const day of ACTIVE_DAYS) {
                 if (dayFree[day]) {
-                  const fridayBonus = (hasFridayInMode && day === 'Friday') ? 45 : 0;
+                  const fridayBonus = (preferFridayForLongBlock && day === 'Friday') ? 20 : 0;
                   const score = scoreDays([day]) + fridayBonus;
                   validPlacements.push({ type: 'single', days: [day], timeSlot, room, professor, score });
                 }
@@ -804,8 +989,17 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
         const usedDays = new Set();
 
         for (let mi = 0; mi < count; mi++) {
-          let placed = false;
-          for (let ri = 0; ri < sortedRoomPool.length && !placed; ri++) {
+          let bestMeeting = null;
+          let bestScore = -Infinity;
+          const firstUsedDay = usedDays.size === 1 ? Array.from(usedDays)[0] : null;
+          const partnerTargets = firstUsedDay
+            ? resolveToDayPair(firstUsedDay, scheduleMode).filter(d => d !== firstUsedDay && ACTIVE_DAYS.includes(d))
+            : [];
+          const nonFridayDays = ACTIVE_DAYS.filter(d => d !== 'Friday');
+          const fridayTargets = hasFridayInMode ? ['Friday'] : [];
+          const orderedFlexDays = [...new Set([...partnerTargets, ...nonFridayDays, ...fridayTargets])];
+
+          for (let ri = 0; ri < sortedRoomPool.length; ri++) {
             const room = sortedRoomPool[ri];
             if (hasStage) {
               const isStage = Boolean(room.isStage || (room.name || '').toLowerCase().includes('stage'));
@@ -813,31 +1007,29 @@ export async function runTargetedScheduler(assignments, context, constraints, ad
               if (!isStageLocked && isStage) continue;
             }
             if (!isProfessorAllowedInRoom(room, professor, subject, section, rooms)) continue;
+            const flexRoomBonus = (professorPrefersRoom(professor, room) ? 100 : 0) + (ri === 0 ? 5 : 0);
+
             for (const ts of ACTIVE_TIME_SLOTS) {
               if (signal?.aborted) return { success: false };
               const slotMeta = getSlotMeta(ts, subject, group.targetDuration, group.component);
               if (!slotMeta) continue;
-              const firstUsedDay = usedDays.size === 1 ? Array.from(usedDays)[0] : null;
-              const partnerTargets = firstUsedDay
-                ? resolveToDayPair(firstUsedDay, scheduleMode).filter(d => d !== firstUsedDay && ACTIVE_DAYS.includes(d))
-                : [];
-              const fridayTargets = hasFridayInMode ? ['Friday'] : [];
-              const orderedFlexDays = [...new Set([...partnerTargets, ...fridayTargets, ...ACTIVE_DAYS])];
               for (const day of orderedFlexDays) {
                 if (usedDays.has(day)) continue;
                 if (isSlotFree(room, professor, subject, section, day, ts, group.targetDuration, group.component, slotMeta)) {
-                  const meeting = { room, professor, subject, section, day, timeSlot: ts, hours: group.targetDuration, component: group.component };
-                  placedMeetings.push(meeting);
-                  addTemp(meeting);
-                  usedDays.add(day);
-                  placed = true;
-                  break;
+                  const partnerBonus = partnerTargets.includes(day) ? 40 : 0;
+                  const candScore = flexRoomBonus + partnerBonus + computeSingleDayScore(day, slotMeta, ts, room, professor);
+                  if (candScore > bestScore) {
+                    bestScore = candScore;
+                    bestMeeting = { room, professor, subject, section, day, timeSlot: ts, hours: group.targetDuration, component: group.component };
+                  }
                 }
               }
-              if (placed) break;
             }
           }
-          if (!placed) break;
+          if (!bestMeeting) break;
+          placedMeetings.push(bestMeeting);
+          addTemp(bestMeeting);
+          usedDays.add(bestMeeting.day);
         }
 
         if (placedMeetings.length === count) {
