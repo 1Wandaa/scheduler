@@ -26,7 +26,7 @@ import {
   getScheduleTimeRange,
   resolveToDayPair,
   getProfessorMaxUnits,
-  getSubjectTotalUnits,
+  getSubjectWeeklyHours,
   computeProfessorWorkloadUnits,
 } from '../utils/scheduleUtils';
 import { resolveUnscheduledClasses } from '../utils/scheduleAI';
@@ -140,7 +140,7 @@ function buildAssignments(subjects, sections, activeSemester, filter) {
         }
         // Fallback: if both are 0, treat as a normal subject
         if (lecHours === 0 && labHours === 0) {
-          const weeklyHours = Number(subject.hoursPerWeek) || getSubjectTotalUnits(subject);
+          const weeklyHours = getSubjectWeeklyHours(subject);
           const targetDuration = Number(subject.hoursPerMeeting) || 1.5;
           const meetings = Math.max(1, Math.ceil(weeklyHours / targetDuration));
           for (let i = 0; i < meetings; i++) {
@@ -148,7 +148,7 @@ function buildAssignments(subjects, sections, activeSemester, filter) {
           }
         }
       } else {
-        const weeklyHours = Number(subject.hoursPerWeek) || getSubjectTotalUnits(subject);
+        const weeklyHours = getSubjectWeeklyHours(subject);
         const targetDuration = Number(subject.hoursPerMeeting) || 1.5;
         const meetings = Math.max(1, Math.ceil(weeklyHours / targetDuration));
         for (let i = 0; i < meetings; i++) {

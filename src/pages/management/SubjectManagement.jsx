@@ -14,6 +14,7 @@ import QuickCreateModal from '../../components/QuickCreateModal/QuickCreateModal
 import { logActivity, LOG_ACTIONS } from '../../utils/activityLogger';
 import { detectLabRequirement, suggestDepartmentFromCode } from '../../utils/subjectLabDetector';
 import { getColorNameAndCode } from '../../utils/colorUtils';
+import { getSubjectWeeklyHours } from '../../utils/scheduleUtils';
 
 const SubjectManagement = ({ subjects, professors, sections, schedules, availableSemesters = [], activeSemester, departments = [], courses = [], onBack, user, onNavigateToHub }) => {
   const { confirm } = useGlobalDialog();
@@ -259,7 +260,7 @@ const SubjectManagement = ({ subjects, professors, sections, schedules, availabl
       return;
     }
 
-    const payload = {
+    const basePayload = {
       ...formData,
       code,
       name,
@@ -274,6 +275,10 @@ const SubjectManagement = ({ subjects, professors, sections, schedules, availabl
       hasLecLab: Boolean(formData.hasLecLab),
       lectureHours: Number(formData.lectureHours) || 2,
       labHours: Number(formData.labHours) || 3,
+    };
+    const payload = {
+      ...basePayload,
+      hoursPerWeek: getSubjectWeeklyHours(basePayload),
     };
 
     setIsSaving(true);

@@ -11,7 +11,8 @@ import {
   getScheduleTimeRange,
   normalizeDay,
   isLunchSlot,
-  getSubjectTotalUnits
+  getSubjectTotalUnits,
+  getSubjectWeeklyHours
 } from './scheduleUtils';
 
 /**
@@ -313,7 +314,7 @@ export function computeTeachingAssignments(schedules = []) {
     const hasLecLab = Boolean(s.subject.hasLecLab);
     const fullLecHours = hasLecLab
       ? (Number(s.subject.lectureHours) || 2)
-      : (Number(s.subject.hoursPerWeek) || Number(s.subject.units ?? s.subject.credits) || 3);
+      : getSubjectWeeklyHours(s.subject);
     const fullLabHours = hasLecLab ? (Number(s.subject.labHours) || 3) : 0;
 
     if (!assignmentsMap.has(key)) {

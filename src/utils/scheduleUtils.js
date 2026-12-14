@@ -773,9 +773,10 @@ export function applyAIRanking(eligiblePool, aiRankedIds) {
 
 /** Compute per-meeting credit load for a subject. */
 export function creditPerMeeting(subject) {
-  const credits = Number(subject?.credits) || 3;
+  const credits = getSubjectTotalUnits(subject) || 3;
+  const weeklyHours = getSubjectWeeklyHours(subject);
   const targetDuration = Number(subject?.hoursPerMeeting) || 1.5;
-  const meetings = Math.max(1, Math.ceil(credits / targetDuration));
+  const meetings = Math.max(1, Math.ceil(weeklyHours / targetDuration));
   return credits / meetings;
 }
 
@@ -874,18 +875,7 @@ export function isProfessorStageLocked(professor, allRooms = []) {
       );
       return Boolean(matchedRoom && (matchedRoom.isStage || (matchedRoom.name || '').toLowerCase().includes('stage')));
     });
-    if (prefersStage) return true;
-
-    const prefersGym = prefs.some((pref) => {
-      const token = String(pref || '').trim().toLowerCase();
-      if (!token) return false;
-      if (token.includes('gym')) return true;
-      const matchedRoom = (allRooms || []).find(
-        (r) => String(r.id || '').trim().toLowerCase() === token || String(r.name || '').trim().toLowerCase() === token
-      );
-      return Boolean(matchedRoom && (matchedRoom.name || '').toLowerCase().includes('gym'));
-    });
-    if (prefersGym) return false;
+    return prefersStage;
   }
   if (professor.stageLocked === true) return true;
   if ((professor.name || '').toLowerCase().includes('ballera')) return true;
@@ -1244,6 +1234,28 @@ export function getSubjectComponentUnits(subject) {
 }
 
 /**
+ * Canonical weekly contact hours derived from a subject's live UI configuration.
+ * - For split Lec & Lab subjects (`hasLecLab: true`), returns `lectureHours + labHours` (falling back to total units if both are 0).
+ * - For single-component subjects (`hasLecLab: false`), derives weekly hours from `getSubjectTotalUnits(subject)`
+ *   (or `hoursPerMeeting` when a single meeting exceeds the unit count), ignoring stale seeded `hoursPerWeek` fields.
+ */
+export function getSubjectWeeklyHours(subject) {
+  if (!subject) return 3;
+  if (subject.hasLecLab) {
+    const lec = Number(subject.lectureHours) || 0;
+    const lab = Number(subject.labHours) || 0;
+    const sum = lec + lab;
+    if (sum > 0) return sum;
+  }
+  const units = getSubjectTotalUnits(subject);
+  const perMeeting = Number(subject.hoursPerMeeting) || 0;
+  if (units > 0) {
+    return perMeeting > units ? perMeeting : units;
+  }
+  return perMeeting > 0 ? perMeeting : 3;
+}
+
+/**
  * Compute total whole-number teaching load units for a professor's schedules.
  * Each unique (subject, section) class taught by the professor counts once at the
  * subject's whole-number total units (whether scheduled as Lecture, Laboratory, or both).
@@ -1351,7 +1363,7 @@ export function getSmartScheduleRecommendations({
       : (Number(subject?.hoursPerMeeting) || 1.5);
     const weeklyHours = isLecLab
       ? (comp === 'Lecture' ? (Number(subject.lectureHours) || 2) : (Number(subject.labHours) || 3))
-      : (Number(subject?.hoursPerWeek) || getSubjectTotalUnits(subject));
+      : getSubjectWeeklyHours(subject);
     const meetingsNeeded = isLecLab ? 2 : Math.max(1, Math.round(weeklyHours / targetDuration));
 
     let subjectDayOptions = [];

@@ -10,7 +10,7 @@ import HoursPerMeetingSelect from '../../components/HoursPerMeetingSelect/HoursP
 import AutocompleteMultiSelect from '../../components/AutocompleteMultiSelect/AutocompleteMultiSelect';
 import { logActivity, LOG_ACTIONS } from '../../utils/activityLogger';
 import { detectLabRequirement, suggestDepartmentFromCode } from '../../utils/subjectLabDetector';
-import { getSubjectTotalUnits, getProfessorMaxUnits } from '../../utils/scheduleUtils';
+import { getSubjectTotalUnits, getSubjectWeeklyHours, getProfessorMaxUnits } from '../../utils/scheduleUtils';
 import {
   Building2,
   BookOpen,
@@ -1604,6 +1604,7 @@ const TeachingLoadManagement = ({
     }
 
     if (!updatePayload) return;
+    updatePayload.hoursPerWeek = getSubjectWeeklyHours({ ...sub, ...updatePayload });
 
     const nextSeq = (subjectOverrideSeqRef.current.get(subIdStr) || 0) + 1;
     subjectOverrideSeqRef.current.set(subIdStr, nextSeq);
@@ -1660,7 +1661,7 @@ const TeachingLoadManagement = ({
           return;
         }
 
-        await updateDoc(doc(db, 'subjects', targetId), {
+        const nestedSubPayload = {
           code,
           name,
           category: form.category || 'Major',
@@ -1674,7 +1675,10 @@ const TeachingLoadManagement = ({
           lectureHours: Number(form.lectureHours) || 2,
           labHours: Number(form.labHours) || 3,
           hoursPerMeeting: Number(form.hoursPerMeeting) || 1.5,
-        });
+        };
+        nestedSubPayload.hoursPerWeek = getSubjectWeeklyHours(nestedSubPayload);
+
+        await updateDoc(doc(db, 'subjects', targetId), nestedSubPayload);
 
         logActivity({
           user,
@@ -2109,6 +2113,7 @@ const TeachingLoadManagement = ({
           labHours: Number(stagedEntityForm.labHours) || 3,
           hoursPerMeeting: Number(stagedEntityForm.hoursPerMeeting) || 1.5,
         };
+        subjectDocPayload.hoursPerWeek = getSubjectWeeklyHours(subjectDocPayload);
 
         // 1. Update the subject document in Firestore!
         batch.update(doc(db, 'subjects', String(item.id)), subjectDocPayload);

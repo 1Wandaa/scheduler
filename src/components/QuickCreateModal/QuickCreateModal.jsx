@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { logActivity, LOG_ACTIONS } from '../../utils/activityLogger';
 import { DEPARTMENTS } from '../../config/constants';
 import { detectLabRequirement, suggestDepartmentFromCode } from '../../utils/subjectLabDetector';
+import { getSubjectWeeklyHours } from '../../utils/scheduleUtils';
 import HoursPerMeetingSelect from '../HoursPerMeetingSelect/HoursPerMeetingSelect';
 import './QuickCreateModal.css';
 
@@ -232,7 +233,7 @@ const QuickCreateModal = ({
     setIsSaving(true);
     try {
       const newId = `S${Date.now().toString().slice(-4)}`;
-      const payload = {
+      const basePayload = {
         ...subjectData,
         id: newId,
         code,
@@ -245,6 +246,10 @@ const QuickCreateModal = ({
         hasLecLab: Boolean(subjectData.hasLecLab),
         lectureHours: Number(subjectData.lectureHours) || 2,
         labHours: Number(subjectData.labHours) || 3
+      };
+      const payload = {
+        ...basePayload,
+        hoursPerWeek: getSubjectWeeklyHours(basePayload)
       };
 
       await setDoc(doc(db, 'subjects', newId), payload);

@@ -1,5 +1,4 @@
 // src/utils/subjectLabDetector.js
-import { initialSubjects } from '../config/initialData.js';
 
 /**
  * Known curriculum mappings for BSCS, BSFT, and other majors based on institutional data.
@@ -108,11 +107,12 @@ export function detectLabRequirement(subjectData = {}, existingSubjects = []) {
   }
 
   // ─────────────────────────────────────────────────────────────
-  // 2. Check against existing subjects in database & initialSubjects
+  // 2. Check against existing subjects in the live database (excluding the record being edited)
   // ─────────────────────────────────────────────────────────────
-  const allKnown = [...(existingSubjects || []), ...(initialSubjects || [])];
-  const matchedSubject = allKnown.find(s => {
+  const editingId = subjectData.id != null && subjectData.id !== '' ? String(subjectData.id) : null;
+  const matchedSubject = (existingSubjects || []).find(s => {
     if (!s || !s.code) return false;
+    if (editingId && String(s.id) === editingId) return false;
     const sCodeNoSpaces = String(s.code).toUpperCase().replace(/\s+/g, '');
     return sCodeNoSpaces === codeNoSpaces;
   });
