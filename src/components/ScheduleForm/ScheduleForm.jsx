@@ -17,7 +17,8 @@ import {
   entitiesMatch,
   isRoomAllowedFor,
   isProfessorAllowedInRoom,
-  getSubjectTotalUnits
+  getSubjectTotalUnits,
+  getLecLabComponentMeta
 } from '../../utils/scheduleUtils';
 import CustomSelect from '../CustomSelect/CustomSelect';
 import '../../styles/SchedulerForm.css';
@@ -205,7 +206,7 @@ function ScheduleForm({ rooms, professors, subjects, sections, onSchedule, valid
     : [];
 
   const currentRenderHours = selectedSubject?.hasLecLab 
-    ? (formData.component === 'Lecture' ? ((Number(selectedSubject.lectureHours) || 2) / 2) : ((Number(selectedSubject.labHours) || 3) / 2)) 
+    ? getLecLabComponentMeta(selectedSubject, formData.component).hoursPerMeeting
     : (Number(selectedSubject?.hoursPerMeeting) || 1.5);
 
   const isPESubject = selectedSubject?.code?.toUpperCase().startsWith('PE');
@@ -281,7 +282,7 @@ function ScheduleForm({ rooms, professors, subjects, sections, onSchedule, valid
 
     const subject = subjects.find(s => s.id === formData.subject);
     const getSubjectHours = (sub, comp) => sub?.hasLecLab 
-      ? (comp === 'Lecture' ? ((Number(sub.lectureHours) || 2) / 2) : ((Number(sub.labHours) || 3) / 2)) 
+      ? getLecLabComponentMeta(sub, comp).hoursPerMeeting
       : (Number(sub?.hoursPerMeeting) || 1.5);
     const currentHours = getSubjectHours(subject, formData.component);
     const section = sections ? sections.find(s => s.id === formData.section) : null;
@@ -900,32 +901,36 @@ function ScheduleForm({ rooms, professors, subjects, sections, onSchedule, valid
                 return sorted.map(subject => ({ value: subject.id, label: `${subject.code} - ${subject.name}` }));
               })()}
             />
-            {selectedSubject?.hasLecLab && (
-              <div style={{ marginTop: '10px', display: 'flex', gap: '15px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem', cursor: 'pointer' }}>
-                  <input 
-                    type="radio" 
-                    name="component" 
-                    value="Lecture" 
-                    checked={formData.component === 'Lecture'} 
-                    onChange={handleChange}
-                    style={{ accentColor: 'var(--accent-primary)' }}
-                  />
-                  Lecture ({selectedSubject.lectureHours || 2} hrs · 2 meetings of 1 hr)
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem', cursor: 'pointer' }}>
-                  <input 
-                    type="radio" 
-                    name="component" 
-                    value="Laboratory" 
-                    checked={formData.component === 'Laboratory'} 
-                    onChange={handleChange}
-                    style={{ accentColor: 'var(--accent-primary)' }}
-                  />
-                  Laboratory ({selectedSubject.labHours || 3} hrs · 2 meetings of 1.5 hrs)
-                </label>
-              </div>
-            )}
+            {selectedSubject?.hasLecLab && (() => {
+              const lecMeta = getLecLabComponentMeta(selectedSubject, 'Lecture');
+              const labMeta = getLecLabComponentMeta(selectedSubject, 'Laboratory');
+              return (
+                <div style={{ marginTop: '10px', display: 'flex', gap: '15px', flexWrap: 'wrap' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem', cursor: 'pointer' }}>
+                    <input 
+                      type="radio" 
+                      name="component" 
+                      value="Lecture" 
+                      checked={formData.component === 'Lecture'} 
+                      onChange={handleChange}
+                      style={{ accentColor: 'var(--accent-primary)' }}
+                    />
+                    Lecture ({lecMeta.weeklyHours} {lecMeta.weeklyHours === 1 ? 'hr' : 'hrs'} · {lecMeta.meetingsCount} {lecMeta.meetingsCount === 1 ? 'meeting' : 'meetings'} of {lecMeta.hoursPerMeeting} {lecMeta.hoursPerMeeting === 1 ? 'hr' : 'hrs'})
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem', cursor: 'pointer' }}>
+                    <input 
+                      type="radio" 
+                      name="component" 
+                      value="Laboratory" 
+                      checked={formData.component === 'Laboratory'} 
+                      onChange={handleChange}
+                      style={{ accentColor: 'var(--accent-primary)' }}
+                    />
+                    Laboratory ({labMeta.weeklyHours} {labMeta.weeklyHours === 1 ? 'hr' : 'hrs'} · {labMeta.meetingsCount} {labMeta.meetingsCount === 1 ? 'meeting' : 'meetings'} of {labMeta.hoursPerMeeting} {labMeta.hoursPerMeeting === 1 ? 'hr' : 'hrs'})
+                  </label>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="form-group">

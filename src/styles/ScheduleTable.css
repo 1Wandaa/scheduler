@@ -297,6 +297,8 @@ body.schedule-fullscreen-active .bottom-nav {
 }
 
 .schedule-table {
+  --slot-row-height: 40px;
+  --cell-border-v: 6px;
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
@@ -322,12 +324,17 @@ body.schedule-fullscreen-active .bottom-nav {
   background-clip: padding-box;
 }
 
+.schedule-table tbody tr {
+  height: var(--slot-row-height, 40px);
+}
+
 .schedule-table td {
   border-bottom: 1px solid var(--border-color);
   border-right: 1px solid var(--border-color);
   padding: 0;
-  height: 40px;
+  height: calc(var(--slot-row-height, 40px) * var(--cell-span, 1));
   vertical-align: top;
+  box-sizing: border-box;
 }
 
 .schedule-table tr.half-hour-row td:not(.time-label) {
@@ -364,7 +371,9 @@ body.schedule-fullscreen-active .bottom-nav {
 .schedule-cell {
   position: relative;
   padding: 0.5rem;
-  height: 40px;
+  height: calc(var(--slot-row-height, 40px) * var(--cell-span, 1));
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .schedule-cell.drag-over {
@@ -380,6 +389,34 @@ body.schedule-fullscreen-active .bottom-nav {
 .schedule-cell.has-schedule {
   border: 3px solid #ffffff !important;
   border-radius: 4px;
+  padding: 0 !important;
+}
+
+.schedule-cell-inner {
+  width: 100%;
+  height: calc(var(--slot-row-height, 40px) * var(--cell-span, 1) - var(--cell-border-v, 6px));
+  max-height: calc(var(--slot-row-height, 40px) * var(--cell-span, 1) - var(--cell-border-v, 6px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.free-time-cell-inner {
+  width: 100%;
+  max-height: calc(var(--slot-row-height, 40px) * var(--cell-span, 1) - 6px);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.schedule-cell[data-rowspan="1"] .free-time-edit-controls {
+  min-height: 0 !important;
+  gap: 1px !important;
+}
+
+.schedule-cell[data-rowspan="1"] .free-time-edit-controls input {
+  padding: 1px 4px !important;
+  font-size: 0.68rem !important;
 }
 
 .schedule-item+.schedule-item {
@@ -390,14 +427,17 @@ body.schedule-fullscreen-active .bottom-nav {
   background-color: transparent;
   border: none;
   border-radius: 4px;
-  padding: 0.5rem 0.6rem;
+  padding: 0.45rem 0.6rem;
   margin: 0;
   position: relative;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   user-select: none;
-  height: 100%;
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
   box-sizing: border-box;
 }
 
@@ -443,17 +483,47 @@ body.schedule-fullscreen-active .bottom-nav {
 
 .schedule-content {
   flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   pointer-events: none;
 }
 
 .schedule-content p {
-  margin: 0.25rem 0;
-  font-size: 0.82rem;
+  margin: 0;
+  font-size: 0.80rem;
+  line-height: 1.2;
 }
 
 .schedule-content .subject {
   font-weight: 700;
+  font-size: 0.82rem;
+  line-height: 1.2;
   color: #1E293B;
+}
+
+.schedule-content .schedule-component {
+  display: block;
+  font-size: 0.7em;
+  font-weight: normal;
+  opacity: 0.9;
+  line-height: 1.15;
+}
+
+.schedule-content .details {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.schedule-content .professor,
+.schedule-content .room,
+.schedule-content .section {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .schedule-content .professor {
@@ -464,6 +534,67 @@ body.schedule-fullscreen-active .bottom-nav {
 .schedule-content .room {
   color: #64748B;
   font-size: 0.78rem;
+}
+
+/* Compact 1-hour (rowSpan=2, 80px) layout: fits cleanly inside 80px without stretching the row */
+.schedule-cell[data-rowspan="2"] .schedule-item {
+  padding: 4px 8px;
+}
+
+.schedule-cell[data-rowspan="2"] .schedule-content .subject {
+  font-size: 0.78rem;
+  line-height: 1.14;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.schedule-cell[data-rowspan="2"] .schedule-content .schedule-component {
+  display: inline;
+  margin-left: 4px;
+  font-size: 0.76em;
+}
+
+.schedule-cell[data-rowspan="2"] .schedule-content .details {
+  margin-top: 4px;
+  gap: 1px;
+}
+
+.schedule-cell[data-rowspan="2"] .schedule-content .details p {
+  font-size: 0.73rem;
+  line-height: 1.14;
+}
+
+/* Compact 30-minute (rowSpan=1, 40px) layout: fits cleanly inside 40px without stretching the row */
+.schedule-cell[data-rowspan="1"] .schedule-item {
+  padding: 2px 6px;
+  align-items: center;
+}
+
+.schedule-cell[data-rowspan="1"] .schedule-content .subject {
+  font-size: 0.72rem;
+  line-height: 1.08;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.schedule-cell[data-rowspan="1"] .schedule-content .schedule-component {
+  display: inline;
+  margin-left: 3px;
+  font-size: 0.75em;
+}
+
+.schedule-cell[data-rowspan="1"] .schedule-content .details {
+  margin-top: 1px;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+
+.schedule-cell[data-rowspan="1"] .schedule-content .details p {
+  font-size: 0.64rem;
+  line-height: 1.08;
 }
 
 .remove-btn {
@@ -713,8 +844,14 @@ body.schedule-fullscreen-active .bottom-nav {
      Make schedule blocks square instead of tall vertical rectangles (matching PC proportions)
      without deforming or stretching rows (scoped away from fullscreen portal) */
   .schedule-table-container .schedule-table {
+    --slot-row-height: 30px;
+    --cell-border-v: 6px;
     min-width: 680px;
     width: 100%;
+  }
+
+  .schedule-table-container .schedule-table tbody tr {
+    height: 30px !important;
   }
 
   .schedule-table-container .schedule-table th {
@@ -732,8 +869,13 @@ body.schedule-fullscreen-active .bottom-nav {
 
   .schedule-table-container .schedule-table td,
   .schedule-table-container .schedule-table .schedule-cell {
-    height: 30px !important;
+    height: calc(30px * var(--cell-span, 1)) !important;
     padding: 0 !important;
+  }
+
+  .schedule-table-container .schedule-table .schedule-cell-inner {
+    height: calc(30px * var(--cell-span, 1) - 6px) !important;
+    max-height: calc(30px * var(--cell-span, 1) - 6px) !important;
   }
 
   .schedule-table-container .schedule-table .schedule-item {
@@ -966,6 +1108,8 @@ body.schedule-fullscreen-active .bottom-nav {
 }
 
 .schedule-export-wrapper .schedule-table {
+  --slot-row-height: 30px !important;
+  --cell-border-v: 4px !important;
   width: 100% !important;
   min-width: 100% !important;
   max-width: 100% !important;
@@ -1007,6 +1151,7 @@ body.schedule-fullscreen-active .bottom-nav {
   width: 80px !important;
   min-width: 80px !important;
   max-width: 80px !important;
+  height: calc(30px * var(--cell-span, 1)) !important;
   position: static !important;
   padding: 2px 4px !important;
   font-size: 0.70rem !important;
@@ -1020,13 +1165,20 @@ body.schedule-fullscreen-active .bottom-nav {
 }
 
 .schedule-export-wrapper .schedule-table .schedule-cell {
-  height: 30px !important;
+  height: calc(30px * var(--cell-span, 1)) !important;
   padding: 0 !important;
   vertical-align: top !important;
   box-sizing: border-box !important;
   border-right: 1px solid #e2e8f0 !important;
   border-bottom: 1px solid #e2e8f0 !important;
   position: relative !important;
+  overflow: hidden !important;
+}
+
+.schedule-export-wrapper .schedule-table .schedule-cell-inner {
+  height: calc(30px * var(--cell-span, 1) - 4px) !important;
+  max-height: calc(30px * var(--cell-span, 1) - 4px) !important;
+  overflow: hidden !important;
 }
 
 .schedule-export-wrapper .schedule-table tr.half-hour-row td:not(.time-label) {

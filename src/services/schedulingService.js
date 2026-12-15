@@ -28,6 +28,7 @@ import {
   getProfessorMaxUnits,
   getSubjectWeeklyHours,
   computeProfessorWorkloadUnits,
+  getLecLabComponentMeta,
 } from '../utils/scheduleUtils';
 import { resolveUnscheduledClasses } from '../utils/scheduleAI';
 
@@ -131,12 +132,16 @@ function buildAssignments(subjects, sections, activeSemester, filter) {
         const lecHours = Number(subject.lectureHours) || 0;
         const labHours = Number(subject.labHours) || 0;
         if (lecHours > 0) {
-          assignments.push({ subject, section, meetingIndex: 1, targetDuration: lecHours / 2, component: 'Lecture' });
-          assignments.push({ subject, section, meetingIndex: 2, targetDuration: lecHours / 2, component: 'Lecture' });
+          const lecMeta = getLecLabComponentMeta(subject, 'Lecture');
+          for (let i = 0; i < lecMeta.meetingsCount; i++) {
+            assignments.push({ subject, section, meetingIndex: i + 1, targetDuration: lecMeta.hoursPerMeeting, component: 'Lecture' });
+          }
         }
         if (labHours > 0) {
-          assignments.push({ subject, section, meetingIndex: 1, targetDuration: labHours / 2, component: 'Laboratory' });
-          assignments.push({ subject, section, meetingIndex: 2, targetDuration: labHours / 2, component: 'Laboratory' });
+          const labMeta = getLecLabComponentMeta(subject, 'Laboratory');
+          for (let i = 0; i < labMeta.meetingsCount; i++) {
+            assignments.push({ subject, section, meetingIndex: i + 1, targetDuration: labMeta.hoursPerMeeting, component: 'Laboratory' });
+          }
         }
         // Fallback: if both are 0, treat as a normal subject
         if (lecHours === 0 && labHours === 0) {

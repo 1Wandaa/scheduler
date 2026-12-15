@@ -104,19 +104,19 @@
 }
 
 .iso-schedule-table tr.iso-slot-row {
-    height: 20px;
+    height: 22px;
 }
 
 .iso-schedule-table tr.iso-row-30 {
-    height: 20px;
+    height: 22px;
 }
 
 .iso-schedule-table tr.iso-row-60 {
-    height: 40px;
+    height: 44px;
 }
 
 .iso-schedule-table tr.iso-row-90 {
-    height: 60px;
+    height: 66px;
 }
 
 .iso-schedule-table tr.lunch-row {
@@ -125,15 +125,15 @@
 }
 
 .iso-schedule-table td.iso-dur-30 {
-    height: 20px;
+    height: 22px;
 }
 
 .iso-schedule-table td.iso-dur-60 {
-    height: 40px;
+    height: 44px;
 }
 
 .iso-schedule-table td.iso-dur-90 {
-    height: 60px;
+    height: 66px;
 }
 
 .iso-schedule-table td.iso-dur-long {
@@ -217,7 +217,7 @@
 }
 
 .iso-schedule-table td.iso-dur-60 .cell-content.compact .cell-subject {
-    font-size: 8.5pt;
+    font-size: 9pt;
     line-height: 1.08;
 }
 
@@ -247,7 +247,7 @@
 .iso-schedule-table td.iso-dur-60 .cell-content.compact .cell-section,
 .iso-schedule-table td.iso-dur-60 .cell-content.compact .cell-professor,
 .iso-schedule-table td.iso-dur-60 .cell-content.compact .cell-room {
-    font-size: 7.5pt;
+    font-size: 8pt;
     line-height: 1.08;
     padding-left: 5px;
     margin-top: 0;
@@ -460,19 +460,19 @@
     }
 
     .iso-schedule-table tr.iso-slot-row {
-        height: 21px !important;
+        height: 22px !important;
     }
 
     .iso-schedule-table tr.iso-row-30 {
-        height: 21px !important;
+        height: 22px !important;
     }
 
     .iso-schedule-table tr.iso-row-60 {
-        height: 42px !important;
+        height: 44px !important;
     }
 
     .iso-schedule-table tr.iso-row-90 {
-        height: 63px !important;
+        height: 66px !important;
     }
 
     .iso-schedule-table tr.lunch-row {
@@ -485,15 +485,15 @@
     }
 
     .iso-schedule-table td.iso-dur-30 {
-        height: 21px !important;
+        height: 22px !important;
     }
 
     .iso-schedule-table td.iso-dur-60 {
-        height: 42px !important;
+        height: 44px !important;
     }
 
     .iso-schedule-table td.iso-dur-90 {
-        height: 63px !important;
+        height: 66px !important;
     }
 
     .iso-schedule-table td.iso-dur-long {

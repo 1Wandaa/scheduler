@@ -26,7 +26,8 @@ import {
   getEligibleProfessors,
   isRoomAllowedFor,
   getProfessorMaxUnits,
-  getSubjectTotalUnits
+  getSubjectTotalUnits,
+  getLecLabComponentMeta
 } from '../../utils/scheduleUtils';
 import '../../styles/AutoScheduler.css';
 import { toast } from 'sonner';
@@ -1178,9 +1179,7 @@ function AutoScheduler({
                 {slotConflicts.map((s, idx) => {
                   const subjectCredits = getSubjectTotalUnits(s?.subject);
                   const hoursPerMeeting = s?.subject?.hasLecLab && s?.component
-                    ? (s.component === 'Lecture'
-                      ? ((Number(s.subject.lectureHours) || 2) / 2)
-                      : ((Number(s.subject.labHours) || 3) / 2))
+                    ? getLecLabComponentMeta(s.subject, s.component).hoursPerMeeting
                     : (s?.subject?.hoursPerMeeting || 1.5);
                   const labLabel = s?.component === 'Lecture'
                     ? null

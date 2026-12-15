@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { DAYS, getProgramChairInfo, isLunchSlot } from '../../config/constants';
-import { getScheduleTimeRange, normalizeDay, isStandardOneAndHalfHourClass } from '../../utils/scheduleUtils';
+import { getScheduleTimeRange, normalizeDay, isStandardOneAndHalfHourClass, getLecLabComponentMeta } from '../../utils/scheduleUtils';
 import { SLOT_WINDOWS } from '../../utils/freeTimeUtils';
 import '../../styles/PrintableSchedule.css';
 
@@ -245,7 +245,7 @@ const PrintableSchedule = ({
             const effectiveHours = isOneAndHalf
                 ? 1.5
                 : (Number(s.hours) || (s.subject?.hasLecLab
-                    ? (s.component === 'Lecture' ? ((Number(s.subject.lectureHours) || 2) / 2) : ((Number(s.subject.labHours) || 3) / 2))
+                    ? getLecLabComponentMeta(s.subject, s.component).hoursPerMeeting
                     : (Number(s.subject?.hoursPerMeeting) || 1.5)));
 
             let range = getScheduleTimeRange(s, scheduleMode);

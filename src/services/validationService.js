@@ -266,7 +266,7 @@ export async function addSchedule(newSchedule, activeSchedules, rooms, activeSem
 /**
  * Update day/time for an existing schedule entry.
  */
-export async function updateSchedule(scheduleId, newDay, newTimeSlotOrId, schedules, activeSchedules, rooms, isAdmin) {
+export async function updateSchedule(scheduleId, newDay, newTimeSlotOrId, schedules, activeSchedules, rooms, isAdmin, newHours) {
   if (!isAdmin) return { ok: false, errors: ['Not authorized.'] };
 
   let newTimeSlot;
@@ -279,6 +279,10 @@ export async function updateSchedule(scheduleId, newDay, newTimeSlotOrId, schedu
   const existing = activeSchedules.find((s) => String(s.id) === String(scheduleId)) || schedules.find((s) => String(s.id) === String(scheduleId));
   if (!existing) return { ok: false, errors: ['Schedule not found.'] };
 
+  const resolvedHours = (newHours !== undefined && Number(newHours) > 0)
+    ? Number(newHours)
+    : existing.hours;
+
   const check = validateScheduleEntry(
     {
       room: existing.room,
@@ -288,7 +292,7 @@ export async function updateSchedule(scheduleId, newDay, newTimeSlotOrId, schedu
       day: newDay,
       timeSlot: newTimeSlot,
       excludeScheduleId: scheduleId,
-      hours: existing.hours,
+      hours: resolvedHours,
       component: existing.component,
       allowNonSpecialized: true,
     },
@@ -297,7 +301,11 @@ export async function updateSchedule(scheduleId, newDay, newTimeSlotOrId, schedu
   );
 
   if (!check.valid) return { ok: false, errors: check.errors };
-  await updateDoc(doc(db, 'schedules', scheduleId.toString()), { day: newDay, timeSlot: newTimeSlot });
+  const updatePayload = { day: newDay, timeSlot: newTimeSlot };
+  if (resolvedHours !== undefined && Number(resolvedHours) > 0) {
+    updatePayload.hours = Number(resolvedHours);
+  }
+  await updateDoc(doc(db, 'schedules', scheduleId.toString()), updatePayload);
   return { ok: true };
 }
 

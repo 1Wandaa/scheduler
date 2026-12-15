@@ -2047,12 +2047,13 @@ export async function exportGridToWord(tableContainer, user) {
           td.style.textAlign = 'center';
 
           // Extract schedule item info
+          const subjCodeEl = td.querySelector('.subject-code');
           const subjEl = td.querySelector('.subject');
           const profEl = td.querySelector('.professor');
           const roomEl = td.querySelector('.room');
           const secEl = td.querySelector('.section');
 
-          const subj = subjEl?.textContent.trim() || '';
+          const subj = (subjCodeEl || subjEl)?.textContent.trim() || '';
           const prof = profEl?.textContent.trim() || '';
           const room = roomEl?.textContent.trim() || '';
           const sec = secEl?.textContent.trim().replace(/^\[|\]$/g, '') || '';

@@ -29,13 +29,17 @@ import {
   initialCourses,
   SEED_VERSION,
 } from '../config/initialData';
-import { SEMESTERS, SCHOOL_YEARS, PROGRAM_DEPARTMENTS } from '../config/constants';
+import { SEMESTERS, SCHOOL_YEARS, PROGRAM_DEPARTMENTS, overlapsLunchBreak } from '../config/constants';
 import {
   isStandardOneAndHalfHourClass,
   parseTimeToMinutes,
   getSubjectTotalUnits,
   getSubjectWeeklyHours,
   getProfessorMaxUnits,
+  getLecLabComponentMeta,
+  getScheduleTimeRange,
+  normalizeDay,
+  entitiesMatch,
 } from '../utils/scheduleUtils';
 
 /**
@@ -433,25 +437,31 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
 
   /** Schedules enriched with full object references via lookup maps. */
   const enrichedSchedules = useMemo(() => {
-    return activeSchedules.map((s) => {
+    const formatMinutes12h = (mins, withPeriod = true) => {
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      const period = h >= 12 ? 'PM' : 'AM';
+      const displayH = h % 12 === 0 ? 12 : h % 12;
+      const displayM = m.toString().padStart(2, '0');
+      return withPeriod ? `${displayH}:${displayM} ${period}` : `${displayH}:${displayM}`;
+    };
+
+    const preEnriched = activeSchedules.map((s) => {
       const fullSubject =
         (s.subject?.id && subjectById[s.subject.id]) ||
         (s.subject?.code && subjectByCode[String(s.subject.code).trim().toLowerCase()]) ||
         s.subject;
       const isOneAndHalf = isStandardOneAndHalfHourClass({ ...s, subject: fullSubject });
+      const lecLabIntendedHours = fullSubject?.hasLecLab
+        ? getLecLabComponentMeta(fullSubject, s.component).hoursPerMeeting
+        : null;
+
       let effectiveHours = isOneAndHalf ? 1.5 : Number(s.hours);
       if (!effectiveHours && fullSubject?.hasLecLab) {
-        effectiveHours = s.component === 'Lecture'
-          ? ((Number(fullSubject.lectureHours) || 2) / 2)
-          : ((Number(fullSubject.labHours) || 3) / 2);
+        effectiveHours = lecLabIntendedHours;
       } else if (!effectiveHours) {
         effectiveHours = Number(fullSubject?.hoursPerMeeting) || 1.5;
       }
-
-      const enrichedSubject = fullSubject ? {
-        ...fullSubject,
-        hoursPerMeeting: isOneAndHalf ? 1.5 : effectiveHours,
-      } : fullSubject;
 
       // Also normalize customLabel if it is a 1.5h class but elongated beyond 90 mins (e.g. 10:00 - 12:00)
       let enrichedTimeSlot = s.timeSlot;
@@ -461,18 +471,10 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
           const startM = parseTimeToMinutes(parts[0].trim());
           const endM = parseTimeToMinutes(parts[1].trim());
           if (startM !== null && endM !== null && (endM - startM) > 90) {
-            const newEndM = startM + 90;
-            const h = Math.floor(newEndM / 60);
-            const m = newEndM % 60;
-            const period = h >= 12 ? 'PM' : 'AM';
-            const displayH = h % 12 === 0 ? 12 : h % 12;
-            const displayM = m.toString().padStart(2, '0');
-            const endLabel = parts[1].includes(':') && (parts[1].includes('AM') || parts[1].includes('PM'))
-              ? `${displayH}:${displayM} ${period}`
-              : `${displayH}:${displayM}`;
+            const hasPeriod = /(AM|PM)/i.test(parts[1]);
             enrichedTimeSlot = {
               ...s.timeSlot,
-              customLabel: `${parts[0].trim()} - ${endLabel}`
+              customLabel: `${parts[0].trim()} - ${formatMinutes12h(startM + 90, hasPeriod)}`
             };
           }
         }
@@ -482,14 +484,91 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
       const roomKey = s.room?.id ?? s.roomId ?? (typeof s.room === 'string' ? s.room : null);
       const secKey = s.section?.id ?? s.sectionId ?? (typeof s.section === 'string' ? s.section : null);
 
-      return {
+      const resolvedProf = (profKey && professorById[profKey]) || s.professor;
+      const resolvedRoom = (roomKey && roomById[roomKey]) || s.room;
+      const resolvedSection = (secKey && sectionById[secKey]) || s.section;
+
+      const baseItem = {
         ...s,
         hours: effectiveHours,
         timeSlot: enrichedTimeSlot,
-        professor: (profKey && professorById[profKey]) || s.professor,
-        room: (roomKey && roomById[roomKey]) || s.room,
-        section: (secKey && sectionById[secKey]) || s.section,
-        subject: enrichedSubject,
+        professor: resolvedProf,
+        room: resolvedRoom,
+        section: resolvedSection,
+        subject: fullSubject ? {
+          ...fullSubject,
+          hoursPerMeeting: isOneAndHalf ? 1.5 : effectiveHours,
+        } : fullSubject,
+      };
+
+      return {
+        item: baseItem,
+        fullSubject,
+        isOneAndHalf,
+        lecLabIntendedHours,
+        range: getScheduleTimeRange(baseItem),
+        normDay: normalizeDay(s.day) || s.day,
+      };
+    });
+
+    // Upgrade legacy sub-1-hour split Lec/Lab sessions (e.g. 0.5h created from 1h / 2)
+    // to their full >= 1.0h duration whenever the expanded window fits cleanly without overlap.
+    return preEnriched.map((entry, idx) => {
+      const { item, fullSubject, isOneAndHalf, lecLabIntendedHours, range, normDay } = entry;
+      if (isOneAndHalf || !fullSubject?.hasLecLab || !lecLabIntendedHours || lecLabIntendedHours < 1) {
+        return item;
+      }
+
+      const targetMins = Math.round(lecLabIntendedHours * 60);
+      const currentMins = range && range.end > range.start ? (range.end - range.start) : Math.round((Number(item.hours) || 0) * 60);
+      if (currentMins >= targetMins || !range || range.start <= 0) {
+        return item;
+      }
+
+      const upgradedStart = range.start;
+      const upgradedEnd = upgradedStart + targetMins;
+      if (upgradedStart < 420 || upgradedEnd > 1080 || overlapsLunchBreak(upgradedStart, upgradedEnd)) {
+        return item;
+      }
+
+      const hasCollision = preEnriched.some((other, oIdx) => {
+        if (oIdx === idx || other.normDay !== normDay) return false;
+        if (!other.range || other.range.end <= other.range.start) return false;
+        const sharesEntity =
+          entitiesMatch(item.room, other.item.room) ||
+          entitiesMatch(item.professor, other.item.professor) ||
+          entitiesMatch(item.section, other.item.section);
+        if (!sharesEntity) return false;
+        return upgradedStart < other.range.end && upgradedEnd > other.range.start;
+      });
+
+      if (hasCollision) {
+        return item;
+      }
+
+      let upgradedTimeSlot = item.timeSlot;
+      if (item.timeSlot?.customLabel) {
+        const parts = item.timeSlot.customLabel.split('-');
+        const startPart = parts[0]?.trim();
+        const hasPeriod = parts.length === 2 ? /(AM|PM)/i.test(parts[1]) : true;
+        if (startPart) {
+          upgradedTimeSlot = {
+            ...item.timeSlot,
+            customLabel: `${startPart} - ${formatMinutes12h(upgradedEnd, hasPeriod)}`,
+          };
+        }
+      }
+
+      entry.range = { start: upgradedStart, end: upgradedEnd };
+
+      return {
+        ...item,
+        hours: lecLabIntendedHours,
+        timeSlot: upgradedTimeSlot,
+        subject: fullSubject ? {
+          ...fullSubject,
+          hoursPerMeeting: lecLabIntendedHours,
+        } : fullSubject,
       };
     });
   }, [activeSchedules, professorById, roomById, sectionById, subjectById, subjectByCode]);

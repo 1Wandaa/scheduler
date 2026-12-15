@@ -245,7 +245,7 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user })
                                     .meta-info { display: flex; justify-content: space-between; align-items: center; font-size: 9.5pt; font-weight: bold; margin-bottom: 6px; text-transform: uppercase; font-family: "Times New Roman", Times, serif; color: #000; }
                                     .meta-value { font-weight: bold; text-decoration: underline; }
                                     ${buildIsoScheduleTableCss({
-                                        unit30Px: 20,
+                                        unit30Px: 22,
                                         lunchPx: 26,
                                         headerPx: 26,
                                         tableFontPt: 8.5,
@@ -253,8 +253,8 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user })
                                         thPt: 9,
                                         subjPt: 9,
                                         detailPt: 8,
-                                        dur60SubjPt: 8.5,
-                                        dur60DetailPt: 7.5,
+                                        dur60SubjPt: 9,
+                                        dur60DetailPt: 8,
                                         compactSubjPt: 7.5,
                                         compactDetailPt: 6.5,
                                         important: false
@@ -777,7 +777,7 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user })
                                             text-decoration: underline !important; 
                                         }
                                         ${buildIsoScheduleTableCss({
-                                            unit30Px: 21,
+                                            unit30Px: 22,
                                             lunchPx: 26,
                                             headerPx: 28,
                                             tableFontPt: 9,
@@ -785,8 +785,8 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user })
                                             thPt: 9.5,
                                             subjPt: 9.5,
                                             detailPt: 8.5,
-                                            dur60SubjPt: 8.5,
-                                            dur60DetailPt: 7.5,
+                                            dur60SubjPt: 9,
+                                            dur60DetailPt: 8,
                                             compactSubjPt: 7.5,
                                             compactDetailPt: 6.5,
                                             important: true

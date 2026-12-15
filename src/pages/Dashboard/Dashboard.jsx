@@ -497,15 +497,15 @@ const handleAddSchedule = async (newSchedule, scheduleMode = 'standard') => {
   return res;
 };
 
-const handleUpdateSchedule = async (scheduleId, newDay, newTimeSlot) => {
+const handleUpdateSchedule = async (scheduleId, newDay, newTimeSlot, newHours) => {
   const sched = schedules.find(s => String(s.id) === String(scheduleId)) || enrichedSchedules.find(s => String(s.id) === String(scheduleId));
-  const res = await updateSchedule(scheduleId, newDay, newTimeSlot, schedules, enrichedSchedules, rooms, isAdmin);
+  const res = await updateSchedule(scheduleId, newDay, newTimeSlot, schedules, enrichedSchedules, rooms, isAdmin, newHours);
   if (res?.ok !== false) {
     triggerSoundFeedback();
     logActivity({
       user,
       action: LOG_ACTIONS.UPDATE_SCHEDULE,
-      details: `Moved schedule: ${sched?.subject?.code || 'Subject'} (${sched?.section?.name || 'Section'}) to ${newDay} (${newTimeSlot?.label || newTimeSlot?.customLabel || 'slot'})`
+      details: `Moved schedule: ${sched?.subject?.code || 'Subject'} (${sched?.section?.name || 'Section'}) to ${newDay} (${newTimeSlot?.customLabel || newTimeSlot?.label || 'slot'})`
     });
   }
   return res;

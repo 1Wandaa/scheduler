@@ -10,7 +10,8 @@ import {
   isStandardOneAndHalfHourClass,
   formatTimeRange,
   getSubjectTotalUnits,
-  computeProfessorWorkloadUnits
+  computeProfessorWorkloadUnits,
+  getLecLabComponentMeta
 } from '../../utils/scheduleUtils';
 import { triggerSoundFeedback } from '../../utils/soundEffects';
 import { exportGridToWord, exportGridToExcel } from '../../utils/scheduleExportUtils';
@@ -438,7 +439,7 @@ const ScheduleTable = React.memo(function ScheduleTable({
             if (needed < 1) needed = 1;
             if (needed > rowSpan) rowSpan = needed;
           } else {
-            const sHours = isOneAndHalf ? 1.5 : (Number(s.hours) || (s.subject?.hasLecLab ? (s.component === 'Lecture' ? ((Number(s.subject.lectureHours) || 2) / 2) : ((Number(s.subject.labHours) || 3) / 2)) : (Number(s.subject?.hoursPerMeeting) || 1.5)));
+            const sHours = isOneAndHalf ? 1.5 : (Number(s.hours) || (s.subject?.hasLecLab ? getLecLabComponentMeta(s.subject, s.component).hoursPerMeeting : (Number(s.subject?.hoursPerMeeting) || 1.5)));
             let needed = slotsNeededFromIndex(tIdx, sHours, scheduleMode);
             if (isOneAndHalf && needed > 3) needed = 3;
             if (needed > rowSpan) rowSpan = needed;
@@ -812,15 +813,19 @@ const ScheduleTable = React.memo(function ScheduleTable({
 
       scheduleTable.querySelectorAll('tbody tr').forEach(tr => {
         tr.style.height = '30px';
+        tr.style.maxHeight = '30px';
       });
 
       scheduleTable.querySelectorAll('.time-label').forEach(cell => {
+        const span = Number(cell.getAttribute('rowspan') || cell.dataset.rowspan || 1) || 1;
         cell.style.position = 'static';
         cell.style.left = 'auto';
         cell.style.zIndex = 'auto';
         cell.style.width = '80px';
         cell.style.minWidth = '80px';
         cell.style.maxWidth = '80px';
+        cell.style.height = `${30 * span}px`;
+        cell.style.maxHeight = `${30 * span}px`;
         cell.style.padding = '2px 4px';
         cell.style.fontSize = '0.70rem';
         cell.style.fontWeight = '700';
@@ -833,27 +838,47 @@ const ScheduleTable = React.memo(function ScheduleTable({
       });
 
       scheduleTable.querySelectorAll('.schedule-cell').forEach(cell => {
-        cell.style.height = '30px';
+        const span = Number(cell.getAttribute('rowspan') || cell.dataset.rowspan || 1) || 1;
+        const cellHeightPx = 30 * span;
+        cell.style.height = `${cellHeightPx}px`;
+        cell.style.maxHeight = `${cellHeightPx}px`;
         cell.style.padding = '0';
         cell.style.verticalAlign = 'top';
         cell.style.boxSizing = 'border-box';
         cell.style.borderRight = '1px solid #e2e8f0';
         cell.style.borderBottom = '1px solid #e2e8f0';
         cell.style.position = 'relative';
+        cell.style.overflow = 'hidden';
 
         if (cell.classList.contains('has-schedule')) {
           cell.style.border = '2px solid #ffffff';
           cell.style.borderRadius = '4px';
         }
+
+        const inner = cell.querySelector('.schedule-cell-inner');
+        if (inner) {
+          const innerH = Math.max(20, cellHeightPx - (cell.classList.contains('has-schedule') ? 4 : 0));
+          inner.style.height = `${innerH}px`;
+          inner.style.maxHeight = `${innerH}px`;
+          inner.style.overflow = 'hidden';
+        }
       });
 
       scheduleTable.querySelectorAll('.schedule-item').forEach(item => {
-        item.style.padding = '4px 6px';
+        const parentCell = item.closest('.schedule-cell');
+        const span = Number(parentCell?.getAttribute('rowspan') || parentCell?.dataset?.rowspan || 1) || 1;
+        const isShort1h = span === 2;
+        const isTiny30m = span === 1;
+
+        item.style.padding = isTiny30m ? '1px 4px' : (isShort1h ? '3px 5px' : '4px 6px');
         item.style.height = '100%';
+        item.style.flex = '1 1 0%';
+        item.style.minHeight = '0';
+        item.style.overflow = 'hidden';
         item.style.boxSizing = 'border-box';
         item.style.display = 'flex';
         item.style.flexDirection = 'column';
-        item.style.justifyContent = 'flex-start';
+        item.style.justifyContent = isTiny30m ? 'center' : 'flex-start';
         item.style.border = 'none';
         item.style.backgroundColor = 'transparent';
 
@@ -862,39 +887,47 @@ const ScheduleTable = React.memo(function ScheduleTable({
           content.style.display = 'flex';
           content.style.flexDirection = 'column';
           content.style.width = '100%';
+          content.style.minHeight = '0';
+          content.style.overflow = 'hidden';
           content.style.padding = '0';
         }
 
         const subj = item.querySelector('.subject');
         if (subj) {
-          subj.style.fontSize = '0.74rem';
+          subj.style.fontSize = isTiny30m ? '0.66rem' : (isShort1h ? '0.70rem' : '0.74rem');
           subj.style.fontWeight = 'bold';
-          subj.style.lineHeight = '1.2';
+          subj.style.lineHeight = isShort1h || isTiny30m ? '1.1' : '1.2';
           subj.style.margin = '0';
           subj.style.wordBreak = 'break-word';
+          if (isShort1h || isTiny30m) {
+            subj.style.whiteSpace = 'nowrap';
+            subj.style.overflow = 'hidden';
+            subj.style.textOverflow = 'ellipsis';
+          }
 
-          const compSpan = subj.querySelector('span');
+          const compSpan = subj.querySelector('.schedule-component, span:not(.subject-code)');
           if (compSpan) {
-            compSpan.style.display = 'block';
+            compSpan.style.display = (isShort1h || isTiny30m) ? 'inline' : 'block';
             compSpan.style.fontSize = '0.64rem';
             compSpan.style.fontWeight = 'normal';
             compSpan.style.opacity = '0.9';
-            compSpan.style.margin = '0';
+            compSpan.style.margin = (isShort1h || isTiny30m) ? '0 0 0 3px' : '0';
           }
         }
 
         const details = item.querySelector('.details');
         if (details) {
-          details.style.marginTop = '4px';
+          details.style.marginTop = isTiny30m ? '1px' : (isShort1h ? '2px' : '4px');
           details.style.display = 'flex';
-          details.style.flexDirection = 'column';
-          details.style.gap = '2px';
+          details.style.flexDirection = isTiny30m ? 'row' : 'column';
+          details.style.gap = isTiny30m ? '4px' : (isShort1h ? '0px' : '2px');
+          details.style.overflow = 'hidden';
         }
 
         item.querySelectorAll('.professor, .room, .section').forEach(p => {
           p.style.margin = '0';
-          p.style.fontSize = '0.67rem';
-          p.style.lineHeight = '1.2';
+          p.style.fontSize = isTiny30m ? '0.58rem' : (isShort1h ? '0.63rem' : '0.67rem');
+          p.style.lineHeight = isShort1h || isTiny30m ? '1.1' : '1.2';
           p.style.fontWeight = '600';
           p.style.whiteSpace = 'nowrap';
           p.style.overflow = 'hidden';
@@ -1299,54 +1332,39 @@ const ScheduleTable = React.memo(function ScheduleTable({
     const baseTimeSlot = TIME_SLOTS.find(ts => String(ts.id) === String(timeSlotId));
     let finalTimeSlot = { ...baseTimeSlot };
 
-    if (movingSchedule.timeSlot && movingSchedule.timeSlot.customLabel) {
-      const isOneAndHalf = isStandardOneAndHalfHourClass(movingSchedule);
-      const range = getScheduleTimeRange(movingSchedule, scheduleMode);
-      if (range.start > 0 && range.end > 0) {
-        let durationMins = range.end - range.start;
-        if (isOneAndHalf && durationMins > 90) durationMins = 90;
-        const newStartStr = baseTimeSlot.time.split('-')[0].trim();
-        const newStartMins = parseTimeToMinutes(newStartStr);
-        if (newStartMins !== null) {
-          const newEndMins = newStartMins + durationMins;
-          const formatMin = (mins) => {
-            const h = Math.floor(mins / 60);
-            const m = mins % 60;
-            const period = h >= 12 ? 'PM' : 'AM';
-            const displayH = h % 12 === 0 ? 12 : h % 12;
-            const displayM = m.toString().padStart(2, '0');
-            return `${displayH}:${displayM} ${period}`;
-          };
-          finalTimeSlot.customLabel = `${newStartStr} - ${formatMin(newEndMins)}`;
-        }
-      }
-    }
-
-    // ALWAYS preserve duration by computing customLabel even if original had none, if it visually spanned > 30mins
     const isOneAndHalf = isStandardOneAndHalfHourClass(movingSchedule);
+    const lecLabIntendedHours = movingSchedule.subject?.hasLecLab
+      ? getLecLabComponentMeta(movingSchedule.subject, movingSchedule.component).hoursPerMeeting
+      : null;
     const originalRange = getScheduleTimeRange(movingSchedule, scheduleMode);
-    if (!movingSchedule.timeSlot?.customLabel && originalRange.start > 0 && originalRange.end > 0) {
-      let durationMins = originalRange.end - originalRange.start;
-      if (isOneAndHalf && durationMins > 90) durationMins = 90;
-      if (durationMins > 30) {
-        const newStartStr = baseTimeSlot.time.split('-')[0].trim();
-        const newStartMins = parseTimeToMinutes(newStartStr);
-        if (newStartMins !== null) {
-          const newEndMins = newStartMins + durationMins;
-          const formatMin = (mins) => {
-            const h = Math.floor(mins / 60);
-            const m = mins % 60;
-            const period = h >= 12 ? 'PM' : 'AM';
-            const displayH = h % 12 === 0 ? 12 : h % 12;
-            const displayM = m.toString().padStart(2, '0');
-            return `${displayH}:${displayM} ${period}`;
-          };
-          finalTimeSlot.customLabel = `${newStartStr} - ${formatMin(newEndMins)}`;
-        }
-      }
+
+    let durationMins = (originalRange.start > 0 && originalRange.end > originalRange.start)
+      ? (originalRange.end - originalRange.start)
+      : Math.round((Number(movingSchedule.hours) || lecLabIntendedHours || Number(movingSchedule.subject?.hoursPerMeeting) || 1.5) * 60);
+
+    if (isOneAndHalf && durationMins > 90) {
+      durationMins = 90;
+    } else if (!isOneAndHalf && lecLabIntendedHours && lecLabIntendedHours >= 1 && durationMins < Math.round(lecLabIntendedHours * 60)) {
+      durationMins = Math.round(lecLabIntendedHours * 60);
     }
 
-    const candidate = { ...movingSchedule, day, timeSlot: finalTimeSlot };
+    const resolvedHours = durationMins / 60;
+    const newStartStr = baseTimeSlot.time.split('-')[0].trim();
+    const newStartMins = parseTimeToMinutes(newStartStr);
+    if (newStartMins !== null && (durationMins > 30 || movingSchedule.timeSlot?.customLabel)) {
+      const newEndMins = newStartMins + durationMins;
+      const formatMin = (mins) => {
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        const period = h >= 12 ? 'PM' : 'AM';
+        const displayH = h % 12 === 0 ? 12 : h % 12;
+        const displayM = m.toString().padStart(2, '0');
+        return `${displayH}:${displayM} ${period}`;
+      };
+      finalTimeSlot.customLabel = `${newStartStr} - ${formatMin(newEndMins)}`;
+    }
+
+    const candidate = { ...movingSchedule, day, timeSlot: finalTimeSlot, hours: resolvedHours };
 
     const candidateRange = getScheduleTimeRange(candidate, scheduleMode);
     if (candidateRange && candidateRange.start > 0 && candidateRange.end > 0) {
@@ -1393,7 +1411,7 @@ const ScheduleTable = React.memo(function ScheduleTable({
       }
       return;
     }
-    const result = await onUpdateSchedule(scheduleId, day, finalTimeSlot);
+    const result = await onUpdateSchedule(scheduleId, day, finalTimeSlot, resolvedHours);
     if (result && result.ok === false) {
       showToast(`Cannot move schedule:\n${result.errors?.join('\n') || result.error || 'Unknown error'}`);
     } else if (result && result.ok) {
@@ -1538,7 +1556,15 @@ const ScheduleTable = React.memo(function ScheduleTable({
           return (
             <tr key={timeSlot.id} className={isHourGroupHead ? 'hour-row' : 'half-hour-row'}>
               {isHourGroupHead && (
-                <td className="time-label sticky-col" rowSpan={timeRowSpan} style={{ borderRight: '1px solid var(--border-color)' }}>
+                <td
+                  className="time-label sticky-col"
+                  rowSpan={timeRowSpan}
+                  data-rowspan={timeRowSpan}
+                  style={{
+                    '--cell-span': timeRowSpan,
+                    borderRight: '1px solid var(--border-color)'
+                  }}
+                >
                   <strong>{displayHourLabel}</strong>
                 </td>
               )}
@@ -1559,35 +1585,39 @@ const ScheduleTable = React.memo(function ScheduleTable({
                   <td
                     key={cellKey}
                     rowSpan={rowSpan}
+                    data-rowspan={rowSpan}
                     className={`schedule-cell ${isDropTarget ? 'drag-over' : ''} ${cellSchedules.length > 0 ? 'has-schedule' : ''} ${freeSeg ? 'has-free-time-seg' : ''}`}
                     onDragOver={(e) => handleDragOver(e, day, timeSlot.id)}
                     onDrop={(e) => handleDrop(e, day, timeSlot.id)}
                     style={
                       primaryColor
-                        ? { backgroundColor: primaryColor.bg, padding: 0 }
+                        ? { '--cell-span': rowSpan, backgroundColor: primaryColor.bg, padding: 0 }
                         : freeSeg
                           ? {
+                              '--cell-span': rowSpan,
                               backgroundColor: isFreeTimeMode ? '#f8fafc' : (freeSeg.text ? '#f8fafc' : undefined),
-                              padding: '4px 6px',
+                              padding: rowSpan === 1 ? '2px 4px' : '4px 6px',
                               verticalAlign: 'middle',
                               border: isFreeTimeMode ? '1.5px dashed #93c5fd' : (freeSeg.text ? '1px solid #cbd5e1' : undefined)
                             }
-                          : undefined
+                          : { '--cell-span': rowSpan }
                     }
                   >
                     {cellSchedules.length === 0 && freeSeg && isFreeTimeMode && (
-                      <FreeTimeCellEditor
-                        key={`${title || ''}-${semesterInfo || ''}-${day}-${(freeSeg.slotIds || []).join('_')}`}
-                        day={day}
-                        freeSeg={freeSeg}
-                        activePresetBrush={activePresetBrush}
-                        onUpdateFreeTimeSegment={onUpdateFreeTimeSegment}
-                      />
+                      <div className="free-time-cell-inner">
+                        <FreeTimeCellEditor
+                          key={`${title || ''}-${semesterInfo || ''}-${day}-${(freeSeg.slotIds || []).join('_')}`}
+                          day={day}
+                          freeSeg={freeSeg}
+                          activePresetBrush={activePresetBrush}
+                          onUpdateFreeTimeSegment={onUpdateFreeTimeSegment}
+                        />
+                      </div>
                     )}
 
                     {cellSchedules.length === 0 && freeSeg && !isFreeTimeMode && freeSeg.text && (
                       <div
-                        className="free-time-activity-display"
+                        className="free-time-activity-display free-time-cell-inner"
                         onClick={() => {
                           if (onToggleFreeTimeMode) onToggleFreeTimeMode();
                         }}
@@ -1599,7 +1629,7 @@ const ScheduleTable = React.memo(function ScheduleTable({
                           justifyContent: 'center',
                           width: '100%',
                           height: '100%',
-                          padding: '4px',
+                          padding: rowSpan === 1 ? '2px 4px' : '4px',
                           textAlign: 'center',
                           boxSizing: 'border-box',
                           cursor: onToggleFreeTimeMode ? 'pointer' : 'default'
@@ -1608,10 +1638,10 @@ const ScheduleTable = React.memo(function ScheduleTable({
                         <span
                           className="free-time-activity-text"
                           style={{
-                            fontSize: '0.78rem',
+                            fontSize: rowSpan === 1 ? '0.70rem' : '0.78rem',
                             fontWeight: 600,
                             color: '#1e293b',
-                            lineHeight: 1.25,
+                            lineHeight: rowSpan === 1 ? 1.1 : 1.25,
                             wordBreak: 'break-word'
                           }}
                         >
@@ -1620,74 +1650,78 @@ const ScheduleTable = React.memo(function ScheduleTable({
                       </div>
                     )}
 
-                    {cellSchedules.map((schedule) => {
-                      const deptColor = getDeptColor(schedule);
-                      const profFormatted = formatProfessorName(schedule.professor?.name);
-                      const isConflicting = conflictAlertsEnabled && (cellSchedules.length > 1 || conflictingScheduleIds.has(schedule.id));
+                    {cellSchedules.length > 0 && (
+                      <div className="schedule-cell-inner">
+                        {cellSchedules.map((schedule) => {
+                          const deptColor = getDeptColor(schedule);
+                          const profFormatted = formatProfessorName(schedule.professor?.name);
+                          const isConflicting = conflictAlertsEnabled && (cellSchedules.length > 1 || conflictingScheduleIds.has(schedule.id));
 
-                      return (
-                        <div
-                          key={schedule.id}
-                          className={`schedule-item ${draggingId === schedule.id ? 'dragging' : ''} ${isConflicting ? 'has-conflict' : ''}`}
-                          draggable={!!onUpdateSchedule && isDeleteMode}
-                          onDragStart={(e) => handleDragStart(e, schedule)}
-                          onDragEnd={handleDragEnd}
-                          style={{ cursor: (onUpdateSchedule && isDeleteMode) ? 'grab' : 'default' }}
-                        >
-                          <div className="schedule-content" style={{ display: 'flex', flexDirection: 'column', paddingRight: (onRemove && isDeleteMode) ? '24px' : '0' }}>
-                            <p className="subject" style={{ color: deptColor.text, fontWeight: 'bold', margin: 0 }}>
-                              {schedule.subject?.code ?? '—'}
-                              {schedule.component && <span style={{ fontSize: '0.7em', display: 'block', fontWeight: 'normal', opacity: 0.9 }}>{schedule.component}</span>}
-                            </p>
-                            <div className="details" style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                              <p className="professor" style={{ color: deptColor.text, fontWeight: 'bold', margin: 0, lineHeight: '1.2' }}>
-                                {profFormatted}
-                              </p>
-                              <p className="room" style={{ color: deptColor.text, fontWeight: 'bold', margin: 0, lineHeight: '1.2' }}>
-                                {schedule.room?.name ?? '—'}
-                              </p>
-                              {schedule.section && (
-                                <p className="section" style={{ color: deptColor.text, fontWeight: 'bold', margin: 0, lineHeight: '1.2' }}>
-                                  {schedule.section.name}
+                          return (
+                            <div
+                              key={schedule.id}
+                              className={`schedule-item ${draggingId === schedule.id ? 'dragging' : ''} ${isConflicting ? 'has-conflict' : ''}`}
+                              draggable={!!onUpdateSchedule && isDeleteMode}
+                              onDragStart={(e) => handleDragStart(e, schedule)}
+                              onDragEnd={handleDragEnd}
+                              style={{ cursor: (onUpdateSchedule && isDeleteMode) ? 'grab' : 'default' }}
+                            >
+                              <div className="schedule-content" style={{ display: 'flex', flexDirection: 'column', paddingRight: (onRemove && isDeleteMode) ? '24px' : '0' }}>
+                                <p className="subject" style={{ color: deptColor.text, fontWeight: 'bold', margin: 0 }}>
+                                  <span className="subject-code">{schedule.subject?.code ?? '—'}</span>
+                                  {schedule.component && <span className="schedule-component"> {schedule.component}</span>}
                                 </p>
-                              )}
-                              {isConflicting && (
-                                <span className="schedule-conflict-tag" title="Overlapping schedule detected">
-                                  ⚠️ Conflict
-                                </span>
+                                <div className="details">
+                                  <p className="professor" style={{ color: deptColor.text, fontWeight: 'bold', margin: 0 }}>
+                                    {profFormatted}
+                                  </p>
+                                  <p className="room" style={{ color: deptColor.text, fontWeight: 'bold', margin: 0 }}>
+                                    {schedule.room?.name ?? '—'}
+                                  </p>
+                                  {schedule.section && (
+                                    <p className="section" style={{ color: deptColor.text, fontWeight: 'bold', margin: 0 }}>
+                                      {schedule.section.name}
+                                    </p>
+                                  )}
+                                  {isConflicting && (
+                                    <span className="schedule-conflict-tag" title="Overlapping schedule detected">
+                                      ⚠️ Conflict
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              {onRemove && isDeleteMode && (
+                                <button
+                                  className="remove-btn"
+                                  onClick={async (e) => {
+                                    e.stopPropagation();
+                                    const isConfirmed = await confirm({
+                                      title: 'Delete Schedule',
+                                      text: 'Are you sure you want to delete this schedule?',
+                                      icon: 'warning',
+                                      confirmButtonText: 'Delete',
+                                      isDestructive: true
+                                    });
+                                    if (isConfirmed) {
+                                      onRemove(schedule.id);
+                                    }
+                                  }}
+                                  title="Delete schedule"
+                                  aria-label="Delete schedule"
+                                >
+                                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    <polyline points="3 6 5 6 21 6" />
+                                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                    <line x1="10" y1="11" x2="10" y2="17" />
+                                    <line x1="14" y1="11" x2="14" y2="17" />
+                                  </svg>
+                                </button>
                               )}
                             </div>
-                          </div>
-                          {onRemove && isDeleteMode && (
-                            <button
-                              className="remove-btn"
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                const isConfirmed = await confirm({
-                                  title: 'Delete Schedule',
-                                  text: 'Are you sure you want to delete this schedule?',
-                                  icon: 'warning',
-                                  confirmButtonText: 'Delete',
-                                  isDestructive: true
-                                });
-                                if (isConfirmed) {
-                                  onRemove(schedule.id);
-                                }
-                              }}
-                              title="Delete schedule"
-                              aria-label="Delete schedule"
-                            >
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <polyline points="3 6 5 6 21 6" />
-                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                                <line x1="10" y1="11" x2="10" y2="17" />
-                                <line x1="14" y1="11" x2="14" y2="17" />
-                              </svg>
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
+                          );
+                        })}
+                      </div>
+                    )}
                   </td>
                 );
               })}

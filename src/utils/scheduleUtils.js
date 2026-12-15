@@ -183,6 +183,23 @@ export function getTimeSlotIndex(timeSlot, scheduleMode) {
 }
 
 /**
+ * Resolve weekly hours, per-meeting duration (in hours), and meeting count
+ * for a split Lecture/Laboratory (`hasLecLab`) subject component.
+ * Never splits a < 2-hour weekly component (e.g., 1h Lecture) into 30-minute sessions.
+ */
+export function getLecLabComponentMeta(subject, component = 'Lecture') {
+  const isLab = component === 'Laboratory';
+  const rawWeekly = isLab
+    ? (Number(subject?.labHours) || 3)
+    : (Number(subject?.lectureHours) || 2);
+  if (rawWeekly < 2) {
+    const perMeeting = Math.max(1, rawWeekly);
+    return { weeklyHours: rawWeekly, hoursPerMeeting: perMeeting, meetingsCount: 1 };
+  }
+  return { weeklyHours: rawWeekly, hoursPerMeeting: rawWeekly / 2, meetingsCount: 2 };
+}
+
+/**
  * Returns all (day, timeSlotId) pairs occupied by a schedule entry,
  * accounting for multi-slot duration.
  * @param {Object} schedule
@@ -195,7 +212,7 @@ export function getOccupiedSlots(schedule, scheduleMode) {
   if (startIdx < 0) return [{ day: schedule.day, timeSlotId: schedule.timeSlot.id }];
 
   const effectiveHours = Number(schedule.hours) || (schedule.subject?.hasLecLab
-    ? (schedule.component === 'Lecture' ? ((Number(schedule.subject.lectureHours) || 2) / 2) : ((Number(schedule.subject.labHours) || 3) / 2))
+    ? getLecLabComponentMeta(schedule.subject, schedule.component).hoursPerMeeting
     : (Number(schedule.subject?.hoursPerMeeting) || 1.5));
   const needed = slotsNeededFromIndex(startIdx, effectiveHours, scheduleMode);
   if (needed === 0) return [{ day: schedule.day, timeSlotId: schedule.timeSlot.id }];
@@ -446,15 +463,11 @@ export function isStandardOneAndHalfHourClass(schedule) {
     }
   }
 
-  // Split Lec/Lab courses derive per-meeting duration from lectureHours/2 or labHours/2 unless explicitly overridden above
+  // Split Lec/Lab courses derive per-meeting duration from getLecLabComponentMeta unless explicitly overridden above
   if (sub.hasLecLab) {
-    if (comp === 'Lecture') {
-      const lecPerMeeting = (Number(sub.lectureHours) || 2) / 2;
-      return lecPerMeeting === 1.5;
-    }
-    if (comp === 'Laboratory') {
-      const labPerMeeting = (Number(sub.labHours) || 3) / 2;
-      return labPerMeeting === 1.5;
+    if (comp === 'Lecture' || comp === 'Laboratory') {
+      const perMeeting = getLecLabComponentMeta(sub, comp).hoursPerMeeting;
+      return perMeeting === 1.5;
     }
   }
 
@@ -498,7 +511,7 @@ export function getScheduleTimeRange(schedule, scheduleMode) {
   const effectiveHours = isOneAndHalf
     ? 1.5
     : (Number(schedule.hours) || (schedule.subject?.hasLecLab
-      ? (schedule.component === 'Lecture' ? ((Number(schedule.subject.lectureHours) || 2) / 2) : ((Number(schedule.subject.labHours) || 3) / 2))
+      ? getLecLabComponentMeta(schedule.subject, schedule.component).hoursPerMeeting
       : (Number(schedule.subject?.hoursPerMeeting) || 1.5)));
 
   const clampRange = (start, end) => {
@@ -544,8 +557,13 @@ export function getScheduleTimeRange(schedule, scheduleMode) {
   const parts = (label || '').split('-');
   if (parts.length === 2) {
     const start = parseTimeToMinutes(parts[0].trim());
-    const end = parseTimeToMinutes(parts[1].trim());
-    if (start !== null && end !== null && start < end) return clampRange(start, end);
+    let end = parseTimeToMinutes(parts[1].trim());
+    if (start !== null && end !== null && start < end) {
+      if (!schedule.timeSlot?.customLabel && effectiveHours > 0) {
+        end = Math.max(end, start + effectiveHours * 60);
+      }
+      return clampRange(start, end);
+    }
   }
 
   // 3. Fallback to raw timeSlot.time
@@ -1358,13 +1376,14 @@ export function getSmartScheduleRecommendations({
   for (const subject of candidateSubjects) {
     const isLecLab = Boolean(subject?.hasLecLab);
     const comp = formData.component || 'Lecture';
+    const lecLabMeta = isLecLab ? getLecLabComponentMeta(subject, comp) : null;
     const targetDuration = isLecLab
-      ? (comp === 'Lecture' ? ((Number(subject.lectureHours) || 2) / 2) : ((Number(subject.labHours) || 3) / 2))
+      ? lecLabMeta.hoursPerMeeting
       : (Number(subject?.hoursPerMeeting) || 1.5);
     const weeklyHours = isLecLab
-      ? (comp === 'Lecture' ? (Number(subject.lectureHours) || 2) : (Number(subject.labHours) || 3))
+      ? lecLabMeta.weeklyHours
       : getSubjectWeeklyHours(subject);
-    const meetingsNeeded = isLecLab ? 2 : Math.max(1, Math.round(weeklyHours / targetDuration));
+    const meetingsNeeded = isLecLab ? lecLabMeta.meetingsCount : Math.max(1, Math.round(weeklyHours / targetDuration));
 
     let subjectDayOptions = [];
     if (formData.day && (Array.isArray(formData.day) ? formData.day.length > 0 : !!formData.day)) {

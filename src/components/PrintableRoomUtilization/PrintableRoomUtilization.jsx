@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { TIME_SLOTS, FOUR_DAY_TIME_SLOTS, DAYS, getScheduleConfig, getProgramChairInfo } from '../../config/constants';
-import { slotsNeededFromIndex, getScheduleTimeRange, normalizeDay, getSubjectTotalUnits } from '../../utils/scheduleUtils';
+import { slotsNeededFromIndex, getScheduleTimeRange, normalizeDay, getSubjectTotalUnits, getLecLabComponentMeta } from '../../utils/scheduleUtils';
 import '../../styles/PrintableRoomUtilization.css';
 
 const CAPSU_HEADER_SRC = '/capsu-header.png';
@@ -246,7 +246,7 @@ const PrintableRoomUtilization = ({
                         if (needed > rowSpan) rowSpan = needed;
                     } else {
                         const sHours = Number(s.hours) || (s.subject?.hasLecLab
-                            ? (s.component === 'Lecture' ? ((Number(s.subject.lectureHours) || 2) / 2) : ((Number(s.subject.labHours) || 3) / 2))
+                            ? getLecLabComponentMeta(s.subject, s.component).hoursPerMeeting
                             : (Number(s.subject?.hoursPerMeeting) || 1.5));
                         const needed = slotsNeededFromIndex(tIdx, sHours, scheduleMode);
                         if (needed > rowSpan) rowSpan = needed;
