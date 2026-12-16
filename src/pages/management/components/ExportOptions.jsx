@@ -237,9 +237,10 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user })
                             const isoStyles = `
                                     .printable-iso-document, .printable-iso-document * { font-family: "Times New Roman", Times, serif !important; }
                                     .printable-iso-document { width: 100%; font-family: "Times New Roman", Times, serif !important; color: #000; background: #fff; }
-                                    .iso-header-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; font-size: 8.5pt; font-family: "Times New Roman", Times, serif; color: #000; }
+                                    .iso-header-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; font-size: 8pt; font-family: "Times New Roman", Times, serif; color: #000; }
                                     .iso-header-table td, .iso-header-table th { border: 1px solid #000; padding: 3px 6px; text-align: left; }
-                                    .iso-header-table img { max-width: 55px; max-height: 52px; object-fit: contain; display: block; margin: 0 auto; }
+                                    .iso-header-table td.logo-cell { padding: 2px; }
+                                    .iso-header-table img { width: auto; max-width: 96%; height: 74px; max-height: 76px; object-fit: contain; display: block; margin: 0 auto; }
                                     .iso-header-table .bold { font-weight: bold; }
                                     .iso-header-table .center { text-align: center; }
                                     .meta-info { display: flex; justify-content: space-between; align-items: center; font-size: 9.5pt; font-weight: bold; margin-bottom: 6px; text-transform: uppercase; font-family: "Times New Roman", Times, serif; color: #000; }
@@ -739,7 +740,7 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user })
                                             width: 100% !important; 
                                             border-collapse: collapse !important; 
                                             margin-bottom: 6px !important; 
-                                            font-size: 9pt !important; 
+                                            font-size: 8pt !important; 
                                             font-family: "Times New Roman", Times, serif !important;
                                             page-break-inside: avoid !important;
                                             break-inside: avoid !important;
@@ -749,10 +750,14 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user })
                                             padding: 3px 6px !important; 
                                             text-align: left !important; 
                                         }
+                                        .iso-header-table td.logo-cell {
+                                            padding: 2px !important;
+                                        }
                                         .iso-header-table img {
-                                            max-width: 58px !important;
-                                            max-height: 54px !important;
-                                            height: auto !important;
+                                            width: auto !important;
+                                            max-width: 96% !important;
+                                            height: 74px !important;
+                                            max-height: 76px !important;
                                             display: block !important;
                                             margin: 0 auto !important;
                                             object-fit: contain !important;

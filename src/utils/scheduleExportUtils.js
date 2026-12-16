@@ -576,7 +576,7 @@ export async function exportIsoToWord(user) {
 
   // 4. Build ISO Header Table (Exact 730pt fixed width matching reference docx: 90 + 115 + 305 + 110 + 110 = 730pt)
   const logoHtml = logoBase64 
-    ? `<img src="${logoBase64}" width="42" height="42" style="display: block; margin: 0 auto;" alt="Logo" />`
+    ? `<img src="${logoBase64}" width="64" height="78" style="width: 48pt; height: 58.5pt; display: block; margin: 0 auto;" alt="Logo" />`
     : `<p align="center" style="font-weight: bold; font-size: 9pt; color: #1e3a8a; margin: 0;">CapSU</p><p align="center" style="font-size: 6.5pt; font-weight: bold; margin: 0;">Capiz State University</p>`;
 
   const headerTableHtml = `
@@ -592,29 +592,29 @@ export async function exportIsoToWord(user) {
         <td rowspan="4" align="center" valign="middle" width="90" style="width: 90pt; text-align: center; vertical-align: middle; padding: 1pt;">
           ${logoHtml}
         </td>
-        <td width="115" style="width: 115pt; font-weight: bold; font-size: 8.5pt;">Document Type:</td>
+        <td width="115" style="width: 115pt; font-weight: bold; font-size: 8pt;">Document Type:</td>
         <td rowspan="2" align="center" valign="middle" width="305" style="width: 305pt; font-weight: bold; font-size: 12pt; text-align: center; vertical-align: middle;">
           DOCUMENTED INFORMATION
         </td>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8.5pt;">Document Code</td>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8.5pt; text-align: center;">INS-CLS-08</td>
+        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt;">Document Code</td>
+        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt; text-align: center;">INS-CLS-08</td>
       </tr>
       <tr>
-        <td width="115" style="width: 115pt; font-weight: bold; font-size: 8.5pt;">ISO 9001:2015</td>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8.5pt;">Revision No.</td>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8.5pt; text-align: center;">00</td>
+        <td width="115" style="width: 115pt; font-weight: bold; font-size: 8pt;">ISO 9001:2015</td>
+        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt;">Revision No.</td>
+        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt; text-align: center;">00</td>
       </tr>
       <tr>
-        <td rowspan="2" width="115" style="width: 115pt; font-weight: bold; font-size: 8.5pt; vertical-align: top;">Document Title:</td>
+        <td rowspan="2" width="115" style="width: 115pt; font-weight: bold; font-size: 8pt; vertical-align: top;">Document Title:</td>
         <td rowspan="2" align="center" valign="middle" width="305" style="width: 305pt; font-weight: bold; font-size: 12pt; text-align: center; vertical-align: middle; letter-spacing: 1px;">
           CLASS SCHEDULE
         </td>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8.5pt;">Effective Date</td>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8.5pt; text-align: center;">June 25, 2018</td>
+        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt;">Effective Date</td>
+        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt; text-align: center;">June 25, 2018</td>
       </tr>
       <tr>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8.5pt;">Page</td>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8.5pt; text-align: center;">1 of 1</td>
+        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt;">Page</td>
+        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt; text-align: center;">1 of 1</td>
       </tr>
     </table>
   `;

@@ -335,13 +335,13 @@ const PrintableSchedule = ({
             <table className="iso-header-table">
                 <tbody>
                     <tr>
-                        <td rowSpan="4" className="center logo-cell" style={{ width: '12%', verticalAlign: 'middle', padding: '4px' }}>
-                            <img src="/download.jpg" alt="Logo" style={{ width: '100%', maxWidth: '55px', maxHeight: '52px', objectFit: 'contain', display: 'block', margin: '0 auto' }} />
+                        <td rowSpan="4" className="center logo-cell" style={{ width: '12%', verticalAlign: 'middle', padding: '2px' }}>
+                            <img src="/download.jpg" alt="Logo" style={{ width: 'auto', maxWidth: '96%', height: '74px', maxHeight: '76px', objectFit: 'contain', display: 'block', margin: '0 auto' }} />
                         </td>
                         <td style={{ width: '15%', verticalAlign: 'top', borderRight: 'none', paddingLeft: '8px' }}>Document Type:</td>
                         <td rowSpan="2" className="center" style={{ width: '43%', verticalAlign: 'middle' }}>
-                            <div className="bold" style={{ fontSize: '11pt', marginBottom: '2px' }}>DOCUMENTED INFORMATION</div>
-                            <div className="bold" style={{ fontSize: '8.5pt' }}>ISO 9001:2015</div>
+                            <div className="bold" style={{ fontSize: '12pt', marginBottom: '2px' }}>DOCUMENTED INFORMATION</div>
+                            <div className="bold" style={{ fontSize: '8pt' }}>ISO 9001:2015</div>
                         </td>
                         <td style={{ width: '15%', textAlign: 'right', paddingRight: '8px', borderRight: 'none' }}>Document Code</td>
                         <td className="bold center" style={{ width: '15%' }}>INS-CLS-08</td>
