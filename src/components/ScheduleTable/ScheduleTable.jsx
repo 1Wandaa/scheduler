@@ -228,7 +228,8 @@ const ScheduleTable = React.memo(function ScheduleTable({
   isFreeTimeMode = false,
   onToggleFreeTimeMode,
   onUpdateFreeTimeSegment,
-  onClearAllFreeTime
+  onClearAllFreeTime,
+  hideOfficialDetails = false
 }) {
   const { confirm } = useGlobalDialog();
   const [activePresetBrush, setActivePresetBrush] = useState('');
@@ -693,6 +694,9 @@ const ScheduleTable = React.memo(function ScheduleTable({
     }
 
     const docMeta = clone.querySelector('.schedule-doc-meta');
+    if (docTitle) {
+      docTitle.style.borderRight = docMeta ? '1px solid #cbd5e1' : 'none';
+    }
     if (docMeta) {
       docMeta.style.display = 'flex';
       docMeta.style.flex = '0 0 150px';
@@ -1126,8 +1130,8 @@ const ScheduleTable = React.memo(function ScheduleTable({
   useEffect(() => {
     const onExportImage = () => handleExportImage();
     const onExportPrint = () => handleExportPrint();
-    const onExportWord = () => exportGridToWord(containerRef.current, user);
-    const onExportExcel = () => exportGridToExcel(containerRef.current, user);
+    const onExportWord = () => exportGridToWord(containerRef.current, user, { hideOfficialDetails });
+    const onExportExcel = () => exportGridToExcel(containerRef.current, user, { hideOfficialDetails });
 
     window.addEventListener('export-ordinary-image', onExportImage);
     window.addEventListener('export-ordinary-print', onExportPrint);
@@ -1140,7 +1144,7 @@ const ScheduleTable = React.memo(function ScheduleTable({
       window.removeEventListener('export-ordinary-word', onExportWord);
       window.removeEventListener('export-ordinary-excel', onExportExcel);
     };
-  }, [handleExportImage, handleExportPrint, user]);
+  }, [handleExportImage, handleExportPrint, user, hideOfficialDetails]);
 
   // Fullscreen: lock body scroll, add body class & exit native fullscreen if unmounted while active
   useEffect(() => {
@@ -1840,15 +1844,17 @@ const ScheduleTable = React.memo(function ScheduleTable({
             }}
           />
         </div>
-        <div className="schedule-doc-title">
+        <div className="schedule-doc-title" style={hideOfficialDetails ? { borderRight: 'none' } : undefined}>
           <h2>CAPIZ STATE UNIVERSITY</h2>
           <h3>{title}</h3>
         </div>
-        <div className="schedule-doc-meta">
-          <div><strong>Doc. Code:</strong> CAPSU-F-045</div>
-          <div><strong>Revision No.:</strong> 01</div>
-          <div><strong>Effectivity:</strong> August 2026</div>
-        </div>
+        {!hideOfficialDetails && (
+          <div className="schedule-doc-meta">
+            <div><strong>Doc. Code:</strong> CAPSU-F-045</div>
+            <div><strong>Revision No.:</strong> 01</div>
+            <div><strong>Effectivity:</strong> August 2026</div>
+          </div>
+        )}
       </div>
 
       {/* Subject Summary Table */}

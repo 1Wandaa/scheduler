@@ -1,6 +1,9 @@
 // src/Dashboard.jsx
 import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { toast } from 'sonner';
+import { db } from '../../config/firebase';
+import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { SEMESTERS, SCHOOL_YEARS } from '../../config/constants';
 import { useFirestoreData } from '../../hooks/useFirestoreData';
 import {
@@ -186,6 +189,7 @@ const Dashboard = ({ user, onLogout, onUpdateUser }) => {
     schedules, enrichedSchedules, scheduleHistory,
     departments, courses,
     availableSemesters, availableSchoolYears, publishedTerms, setPublishedTerms,
+    hideUserOfficialDetails,
   } = data;
 
   const setActiveTabRef = useRef(setActiveTab);
@@ -562,6 +566,44 @@ const handleClearAllSchedules = async () => {
 const handleLogHistory = async (historyData) => {
   return logScheduleHistory(historyData, isAdmin);
 };
+
+const handleToggleHideUserOfficialDetails = useCallback(async (nextValue) => {
+  if (!isAdmin) {
+    toast.error('Not authorized.');
+    return { ok: false, error: 'Not authorized.' };
+  }
+  const targetVal = Boolean(nextValue);
+  try {
+    const docRef = doc(db, 'meta', 'settings');
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) {
+      await setDoc(docRef, {
+        semesters: availableSemesters,
+        schoolYears: availableSchoolYears,
+        publishedTerms,
+        hideUserOfficialDetails: targetVal,
+      });
+    } else {
+      await updateDoc(docRef, { hideUserOfficialDetails: targetVal });
+    }
+    logActivity({
+      user,
+      action: LOG_ACTIONS.UPDATE_TERM,
+      details: `${targetVal ? 'Enabled' : 'Disabled'} hiding ISO document code and signatory names in User Mode`,
+    });
+    toast.success(
+      targetVal
+        ? 'User Mode: ISO Doc. Code & Signatories hidden.'
+        : 'User Mode: ISO Doc. Code & Signatories visible.'
+    );
+    return { ok: true };
+  } catch (err) {
+    console.error('Failed to update User Mode visibility setting:', err);
+    const message = err?.message || 'Failed to update User Mode setting.';
+    toast.error(message);
+    return { ok: false, error: message };
+  }
+}, [isAdmin, availableSemesters, availableSchoolYears, publishedTerms, user]);
 
 // Validator object (passed to child components)
 const schedulerContext = { professors, rooms, subjects, sections, activeSchedules: enrichedSchedules };
@@ -1223,7 +1265,18 @@ return (
               }}
             />
           )}
-          {isAdmin && activeTab === 'terms' && <TermManagement availableSemesters={availableSemesters} availableSchoolYears={availableSchoolYears} onBack={() => setActiveTab('dashboard')} publishedTerms={publishedTerms} setPublishedTerms={setPublishedTerms} user={user} />}
+          {isAdmin && activeTab === 'terms' && (
+            <TermManagement
+              availableSemesters={availableSemesters}
+              availableSchoolYears={availableSchoolYears}
+              onBack={() => setActiveTab('dashboard')}
+              publishedTerms={publishedTerms}
+              setPublishedTerms={setPublishedTerms}
+              hideUserOfficialDetails={hideUserOfficialDetails}
+              onToggleHideUserOfficialDetails={handleToggleHideUserOfficialDetails}
+              user={user}
+            />
+          )}
           {isAdmin && activeTab === 'sections' && (
             <SectionManagement
               sections={sections}
@@ -1281,6 +1334,8 @@ return (
               activeSchoolYear={activeSchoolYear}
               departments={departments}
               isPublished={publishedTerms[`${activeSemester}_${activeSchoolYear}`] === true}
+              hideUserOfficialDetails={hideUserOfficialDetails}
+              onToggleHideUserOfficialDetails={handleToggleHideUserOfficialDetails}
               onBack={!isStudent ? () => setActiveTab('dashboard') : undefined}
             />
           )}
@@ -1305,6 +1360,8 @@ return (
             <Settings
               user={user}
               onUpdateUser={onUpdateUser}
+              hideUserOfficialDetails={hideUserOfficialDetails}
+              onToggleHideUserOfficialDetails={handleToggleHideUserOfficialDetails}
               onBack={() => {
                 setActiveTab(isAdmin ? 'dashboard' : 'view-schedules');
               }}

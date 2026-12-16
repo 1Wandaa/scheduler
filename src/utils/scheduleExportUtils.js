@@ -73,7 +73,7 @@ function wrapWordHtml(bodyHtml, title = 'Class Schedule') {
       xmlns="http://www.w3.org/TR/REC-html40">
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-  <title>${title}</title>
+  <title>${escapeHtml(title)}</title>
   <!--[if gte mso 9]>
   <xml>
     <w:WordDocument>
@@ -291,7 +291,7 @@ function wrapPortraitWordHtml(bodyHtml, title = 'Room Utilization Schedule') {
       xmlns="http://www.w3.org/TR/REC-html40">
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-  <title>${title}</title>
+  <title>${escapeHtml(title)}</title>
   <!--[if gte mso 9]>
   <xml>
     <w:WordDocument>
@@ -409,7 +409,7 @@ function wrapFacultyWorkloadWordHtml(bodyHtml, title = 'Faculty Workload') {
       xmlns="http://www.w3.org/TR/REC-html40">
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-  <title>${title}</title>
+  <title>${escapeHtml(title)}</title>
   <!--[if gte mso 9]>
   <xml>
     <w:WordDocument>
@@ -530,7 +530,8 @@ function wrapExcelHtml(bodyHtml, title = 'Class Schedule') {
 /**
  * Builds the pure, FIXED-GEOMETRY 1-PAGE Microsoft Word table for the ISO 9001:2015 Schedule
  */
-export async function exportIsoToWord(user) {
+export async function exportIsoToWord(user, options = {}) {
+  const hideOfficialDetails = Boolean(options?.hideOfficialDetails);
   const isoDoc = document.querySelector('.printable-iso-document');
   if (!isoDoc) {
     toast.error('Could not locate printable ISO schedule. Please select a section or department first.');
@@ -579,8 +580,34 @@ export async function exportIsoToWord(user) {
     ? `<img src="${logoBase64}" width="64" height="78" style="width: 48pt; height: 58.5pt; display: block; margin: 0 auto;" alt="Logo" />`
     : `<p align="center" style="font-weight: bold; font-size: 9pt; color: #1e3a8a; margin: 0;">CapSU</p><p align="center" style="font-size: 6.5pt; font-weight: bold; margin: 0;">Capiz State University</p>`;
 
-  const headerTableHtml = `
-    <table class="iso-header-table" border="1" bordercolor="#000000" cellspacing="0" cellpadding="2" style="width: 730pt;">
+  const headerTableHtml = hideOfficialDetails
+    ? `
+    <table class="iso-header-table" border="1" bordercolor="#000000" cellspacing="0" cellpadding="2" style="width: 730pt; border-collapse: collapse;">
+      <colgroup>
+        <col width="90" style="width: 90pt;">
+        <col width="115" style="width: 115pt;">
+        <col width="525" style="width: 525pt;">
+      </colgroup>
+      <tr>
+        <td rowspan="2" align="center" valign="middle" width="90" style="width: 90pt; text-align: center; vertical-align: middle; padding: 1pt;">
+          ${logoHtml}
+        </td>
+        <td width="115" style="width: 115pt; font-weight: normal; font-size: 8pt; vertical-align: middle; padding-left: 5pt;">Document Type:</td>
+        <td align="center" valign="middle" width="525" style="width: 525pt; font-weight: bold; text-align: center; vertical-align: middle;">
+          <div style="font-size: 12pt;">DOCUMENTED INFORMATION</div>
+          <div style="font-size: 8pt; margin-top: 1pt;">ISO 9001:2015</div>
+        </td>
+      </tr>
+      <tr>
+        <td width="115" style="width: 115pt; font-weight: normal; font-size: 8pt; vertical-align: middle; padding-left: 5pt;">Document Title:</td>
+        <td align="center" valign="middle" width="525" style="width: 525pt; font-weight: bold; font-size: 12pt; text-align: center; vertical-align: middle; letter-spacing: 1px;">
+          CLASS SCHEDULE
+        </td>
+      </tr>
+    </table>
+  `
+    : `
+    <table class="iso-header-table" border="1" bordercolor="#000000" cellspacing="0" cellpadding="2" style="width: 730pt; border-collapse: collapse;">
       <colgroup>
         <col width="90" style="width: 90pt;">
         <col width="115" style="width: 115pt;">
@@ -592,28 +619,29 @@ export async function exportIsoToWord(user) {
         <td rowspan="4" align="center" valign="middle" width="90" style="width: 90pt; text-align: center; vertical-align: middle; padding: 1pt;">
           ${logoHtml}
         </td>
-        <td width="115" style="width: 115pt; font-weight: bold; font-size: 8pt;">Document Type:</td>
-        <td rowspan="2" align="center" valign="middle" width="305" style="width: 305pt; font-weight: bold; font-size: 12pt; text-align: center; vertical-align: middle;">
-          DOCUMENTED INFORMATION
+        <td width="115" style="width: 115pt; font-weight: normal; font-size: 8pt; vertical-align: top; padding-left: 5pt;">Document Type:</td>
+        <td rowspan="2" align="center" valign="middle" width="305" style="width: 305pt; font-weight: bold; text-align: center; vertical-align: middle;">
+          <div style="font-size: 12pt;">DOCUMENTED INFORMATION</div>
+          <div style="font-size: 8pt; margin-top: 1pt;">ISO 9001:2015</div>
         </td>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt;">Document Code</td>
+        <td width="110" style="width: 110pt; font-weight: normal; font-size: 8pt; padding-left: 5pt;">Document Code</td>
         <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt; text-align: center;">INS-CLS-08</td>
       </tr>
       <tr>
-        <td width="115" style="width: 115pt; font-weight: bold; font-size: 8pt;">ISO 9001:2015</td>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt;">Revision No.</td>
+        <td width="115" style="width: 115pt; font-size: 8pt;">&nbsp;</td>
+        <td width="110" style="width: 110pt; font-weight: normal; font-size: 8pt; padding-left: 5pt;">Revision No.</td>
         <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt; text-align: center;">00</td>
       </tr>
       <tr>
-        <td rowspan="2" width="115" style="width: 115pt; font-weight: bold; font-size: 8pt; vertical-align: top;">Document Title:</td>
+        <td rowspan="2" width="115" style="width: 115pt; font-weight: normal; font-size: 8pt; vertical-align: top; padding-left: 5pt;">Document Title:</td>
         <td rowspan="2" align="center" valign="middle" width="305" style="width: 305pt; font-weight: bold; font-size: 12pt; text-align: center; vertical-align: middle; letter-spacing: 1px;">
           CLASS SCHEDULE
         </td>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt;">Effective Date</td>
+        <td width="110" style="width: 110pt; font-weight: normal; font-size: 8pt; padding-left: 5pt;">Effective Date</td>
         <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt; text-align: center;">June 25, 2018</td>
       </tr>
       <tr>
-        <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt;">Page</td>
+        <td width="110" style="width: 110pt; font-weight: normal; font-size: 8pt; padding-left: 5pt;">Page</td>
         <td width="110" style="width: 110pt; font-weight: bold; font-size: 8pt; text-align: center;">1 of 1</td>
       </tr>
     </table>
@@ -875,7 +903,9 @@ export async function exportIsoToWord(user) {
   }
 
   // 7. Build Signatures Table (Exact 730pt fixed width: 365 + 365 = 730pt)
-  const signaturesTableHtml = `
+  const signaturesTableHtml = hideOfficialDetails
+    ? ''
+    : `
     <table class="signatures-table" border="0" cellspacing="0" cellpadding="1" style="width: 730pt; font-family: 'Times New Roman', Times, serif; page-break-inside: avoid; page-break-after: avoid; margin-top: 8pt;">
       <colgroup>
         <col width="365" style="width: 365pt;">
@@ -884,13 +914,13 @@ export async function exportIsoToWord(user) {
       <tr>
         <td width="365" style="width: 365pt; font-family: 'Times New Roman', Times, serif; text-align: left; vertical-align: top; padding: 0 10pt;">
           <p style="font-family: 'Times New Roman', Times, serif; margin: 0 0 4pt 0; font-size: 10pt;">Prepared by:</p>
-          <p style="font-family: 'Times New Roman', Times, serif; margin: 0; font-weight: bold; text-decoration: underline; font-size: 12pt;">${prepName}</p>
-          <p style="font-family: 'Times New Roman', Times, serif; margin: 1pt 0 0 0; font-size: 10pt;">${prepTitle}</p>
+          <p style="font-family: 'Times New Roman', Times, serif; margin: 0; font-weight: bold; text-decoration: underline; font-size: 12pt;">${escapeHtml(prepName)}</p>
+          <p style="font-family: 'Times New Roman', Times, serif; margin: 1pt 0 0 0; font-size: 10pt;">${escapeHtml(prepTitle)}</p>
         </td>
         <td width="365" style="width: 365pt; font-family: 'Times New Roman', Times, serif; text-align: left; padding-left: 30pt; vertical-align: top;">
           <p style="font-family: 'Times New Roman', Times, serif; margin: 0 0 4pt 0; font-size: 10pt;">Approved:</p>
-          <p style="font-family: 'Times New Roman', Times, serif; margin: 0; font-weight: bold; text-decoration: underline; font-size: 12pt;">${appName}</p>
-          <p style="font-family: 'Times New Roman', Times, serif; margin: 1pt 0 0 0; font-size: 10pt;">${appTitle}</p>
+          <p style="font-family: 'Times New Roman', Times, serif; margin: 0; font-weight: bold; text-decoration: underline; font-size: 12pt;">${escapeHtml(appName)}</p>
+          <p style="font-family: 'Times New Roman', Times, serif; margin: 1pt 0 0 0; font-size: 10pt;">${escapeHtml(appTitle)}</p>
         </td>
       </tr>
     </table>
@@ -924,8 +954,9 @@ export async function exportIsoToWord(user) {
  * Export Room Utilization Schedule to fixed-geometry 1-Page Microsoft Word (.doc)
  * Guaranteed to fit on exactly 1 Portrait Letter page when printed, saved, or converted to .docx.
  */
-export async function exportRoomUtilizationToWord(user) {
+export async function exportRoomUtilizationToWord(user, options = {}) {
   try {
+    const hideOfficialDetails = Boolean(options?.hideOfficialDetails);
     const roomDoc = document.querySelector('.printable-room-utilization');
     if (!roomDoc) {
       toast.error('Could not locate printable Room Utilization schedule. Please select a room first.');
@@ -1291,7 +1322,9 @@ export async function exportRoomUtilizationToWord(user) {
       approvedTitle = sigBlocks[2].querySelector('.sig-title')?.textContent.trim() || approvedTitle;
     }
 
-    const sigsHtml = `
+    const sigsHtml = hideOfficialDetails
+      ? ''
+      : `
       <table class="room-util-signatures-table" border="1" bordercolor="#ffffff" cellspacing="0" cellpadding="0" style="width: 500pt; margin: 5pt auto 6pt auto; border-collapse: collapse; border: 0.5pt solid #ffffff; mso-border-alt: solid #ffffff 0.5pt; table-layout: fixed; mso-table-lspace: 0pt; mso-table-rspace: 0pt; page-break-inside: avoid; page-break-after: avoid; page-break-before: avoid;">
         <colgroup>
           <col width="166" style="width: 166pt;">
@@ -1301,35 +1334,35 @@ export async function exportRoomUtilizationToWord(user) {
         <tr style="page-break-inside: avoid;">
           <td width="166" style="width: 166pt; vertical-align: top; border: 0.5pt solid #ffffff; mso-border-alt: solid #ffffff 0.5pt; padding: 0 4pt; text-align: left; overflow: visible;">
             <p style="margin: 0 0 10pt 0; padding: 0; font-family: 'Times New Roman', Times, serif; font-size: 8.5pt; color: #000000; line-height: 1.15; mso-line-height-rule: at-least;">
-              ${prepLabel}
+              ${escapeHtml(prepLabel)}
             </p>
             <p style="margin: 0; padding: 0; font-family: 'Times New Roman', Times, serif; font-size: 9.5pt; font-weight: bold; color: #000000; line-height: 1.15; mso-line-height-rule: at-least;">
-              <u>${prepName}</u>
+              <u>${escapeHtml(prepName)}</u>
             </p>
             <p style="margin: 1pt 0 0 0; padding: 0; font-family: 'Times New Roman', Times, serif; font-size: 8pt; color: #333333; line-height: 1.15; mso-line-height-rule: at-least;">
-              ${prepTitle}
+              ${escapeHtml(prepTitle)}
             </p>
           </td>
           <td width="166" style="width: 166pt; vertical-align: top; border: 0.5pt solid #ffffff; mso-border-alt: solid #ffffff 0.5pt; padding: 0 4pt; text-align: left; overflow: visible;">
             <p style="margin: 0 0 10pt 0; padding: 0; font-family: 'Times New Roman', Times, serif; font-size: 8.5pt; color: #000000; line-height: 1.15; mso-line-height-rule: at-least;">
-              ${notedLabel}
+              ${escapeHtml(notedLabel)}
             </p>
             <p style="margin: 0; padding: 0; font-family: 'Times New Roman', Times, serif; font-size: 9.5pt; font-weight: bold; color: #000000; line-height: 1.15; mso-line-height-rule: at-least;">
-              <u>${notedName}</u>
+              <u>${escapeHtml(notedName)}</u>
             </p>
             <p style="margin: 1pt 0 0 0; padding: 0; font-family: 'Times New Roman', Times, serif; font-size: 8pt; color: #333333; line-height: 1.15; mso-line-height-rule: at-least;">
-              ${notedTitle}
+              ${escapeHtml(notedTitle)}
             </p>
           </td>
           <td width="168" style="width: 168pt; vertical-align: top; border: 0.5pt solid #ffffff; mso-border-alt: solid #ffffff 0.5pt; padding: 0 4pt; text-align: left; overflow: visible;">
             <p style="margin: 0 0 10pt 0; padding: 0; font-family: 'Times New Roman', Times, serif; font-size: 8.5pt; color: #000000; line-height: 1.15; mso-line-height-rule: at-least;">
-              ${approvedLabel}
+              ${escapeHtml(approvedLabel)}
             </p>
             <p style="margin: 0; padding: 0; font-family: 'Times New Roman', Times, serif; font-size: 9.5pt; font-weight: bold; color: #000000; line-height: 1.15; mso-line-height-rule: at-least;">
-              <u>${approvedName}</u>
+              <u>${escapeHtml(approvedName)}</u>
             </p>
             <p style="margin: 1pt 0 0 0; padding: 0; font-family: 'Times New Roman', Times, serif; font-size: 8pt; color: #333333; line-height: 1.15; mso-line-height-rule: at-least;">
-              ${approvedTitle}
+              ${escapeHtml(approvedTitle)}
             </p>
           </td>
         </tr>
@@ -1827,7 +1860,8 @@ export function exportIsoToExcel(user) {
  * Copies the exact layout (Header, Summary Section, Summary Table, Schedule Grid, Signatures)
  * precisely scaled to guarantee it NEVER spills onto Page 2.
  */
-export async function exportGridToWord(tableContainer, user) {
+export async function exportGridToWord(tableContainer, user, options = {}) {
+  const hideOfficialDetails = Boolean(options?.hideOfficialDetails);
   const container = tableContainer || document.querySelector('.schedule-table-container') || document.querySelector('.colored-schedule-wrapper');
   if (!container) {
     toast.error('Could not locate schedule grid table.');
@@ -1864,7 +1898,25 @@ export async function exportGridToWord(tableContainer, user) {
     ? `<img src="${logoBase64}" width="38" height="38" style="display: block; margin: 0 auto;" alt="Logo" />`
     : `<p align="center" style="font-weight: bold; font-size: 9pt; color: #1e3a8a; margin: 0;">CapSU</p><p align="center" style="font-size: 6.5pt; font-weight: bold; margin: 0;">Capiz State University</p>`;
 
-  const headerHtml = `
+  const headerHtml = hideOfficialDetails
+    ? `
+    <table class="grid-header-table" border="1" bordercolor="#000000" cellspacing="0" cellpadding="2" style="width: 730pt;">
+      <colgroup>
+        <col width="80" style="width: 80pt;">
+        <col width="650" style="width: 650pt;">
+      </colgroup>
+      <tr>
+        <td width="80" align="center" valign="middle" style="width: 80pt; text-align: center; vertical-align: middle; padding: 1pt;">
+          ${logoHtml}
+        </td>
+        <td width="650" align="center" valign="middle" style="width: 650pt; text-align: center; vertical-align: middle;">
+          <h2 style="margin: 0; font-size: 11pt; font-family: 'Times New Roman', serif; font-weight: bold; line-height: 1.1;">CAPIZ STATE UNIVERSITY</h2>
+          <h3 style="margin: 2pt 0 0 0; font-size: 10pt; font-family: 'Times New Roman', serif; font-weight: bold; color: #1e3a8a; line-height: 1.1;">${escapeHtml(titleText)}</h3>
+        </td>
+      </tr>
+    </table>
+  `
+    : `
     <table class="grid-header-table" border="1" bordercolor="#000000" cellspacing="0" cellpadding="2" style="width: 730pt;">
       <colgroup>
         <col width="80" style="width: 80pt;">
@@ -1877,12 +1929,12 @@ export async function exportGridToWord(tableContainer, user) {
         </td>
         <td width="480" align="center" valign="middle" style="width: 480pt; text-align: center; vertical-align: middle;">
           <h2 style="margin: 0; font-size: 11pt; font-family: 'Times New Roman', serif; font-weight: bold; line-height: 1.1;">CAPIZ STATE UNIVERSITY</h2>
-          <h3 style="margin: 2pt 0 0 0; font-size: 10pt; font-family: 'Times New Roman', serif; font-weight: bold; color: #1e3a8a; line-height: 1.1;">${titleText}</h3>
+          <h3 style="margin: 2pt 0 0 0; font-size: 10pt; font-family: 'Times New Roman', serif; font-weight: bold; color: #1e3a8a; line-height: 1.1;">${escapeHtml(titleText)}</h3>
         </td>
         <td width="170" valign="middle" style="width: 170pt; font-size: 8pt; padding: 1.5pt 4pt; line-height: 1.2;">
-          <p style="margin: 0;"><b>Doc. Code:</b> ${docCode}</p>
-          <p style="margin: 1pt 0 0 0;"><b>Revision No.:</b> ${revNo}</p>
-          <p style="margin: 1pt 0 0 0;"><b>Effectivity:</b> ${effectivity}</p>
+          <p style="margin: 0;"><b>Doc. Code:</b> ${escapeHtml(docCode)}</p>
+          <p style="margin: 1pt 0 0 0;"><b>Revision No.:</b> ${escapeHtml(revNo)}</p>
+          <p style="margin: 1pt 0 0 0;"><b>Effectivity:</b> ${escapeHtml(effectivity)}</p>
           <p style="margin: 1pt 0 0 0;"><b>Page:</b> 1 of 1</p>
         </td>
       </tr>
@@ -1897,9 +1949,9 @@ export async function exportGridToWord(tableContainer, user) {
   if (summaryContainer || summaryTableEl) {
     const summaryHeadHtml = `
       <div class="summary-section" style="width: 730pt; text-align: center; margin: 1pt 0 2pt 0;">
-        ${deptText ? `<p style="margin: 0; font-size: 9pt; font-family: 'Times New Roman', serif; font-weight: bold; color: #033279; text-transform: uppercase; line-height: 1.15;">${deptText}</p>` : ''}
+        ${deptText ? `<p style="margin: 0; font-size: 9pt; font-family: 'Times New Roman', serif; font-weight: bold; color: #033279; text-transform: uppercase; line-height: 1.15;">${escapeHtml(deptText)}</p>` : ''}
         <p style="margin: 1pt 0 0 0; font-size: 9pt; font-family: 'Times New Roman', serif; font-weight: bold; color: #000000; line-height: 1.15;">SCHEDULE OF CLASSES</p>
-        <p style="margin: 1pt 0 2pt 0; font-size: 8.5pt; font-family: 'Times New Roman', serif; color: #333333; line-height: 1.15;">${semText}</p>
+        <p style="margin: 1pt 0 2pt 0; font-size: 8.5pt; font-family: 'Times New Roman', serif; color: #333333; line-height: 1.15;">${escapeHtml(semText)}</p>
       </div>
     `;
 
@@ -2170,7 +2222,9 @@ export async function exportGridToWord(tableContainer, user) {
     }
   }
 
-  const signaturesTableHtml = `
+  const signaturesTableHtml = hideOfficialDetails
+    ? ''
+    : `
     <table class="signatures-table" border="0" cellspacing="0" cellpadding="1" style="width: 730pt; page-break-inside: avoid; page-break-after: avoid; margin-top: 6pt;">
       <colgroup>
         <col width="365" style="width: 365pt;">
@@ -2179,13 +2233,13 @@ export async function exportGridToWord(tableContainer, user) {
       <tr>
         <td width="365" style="width: 365pt; text-align: left; vertical-align: top; padding: 0 10pt;">
           <p style="margin: 0 0 3pt 0; font-size: 9.5pt;">Prepared by:</p>
-          <p style="margin: 0; font-weight: bold; text-decoration: underline; font-size: 11.5pt;">${prepName}</p>
-          <p style="margin: 0.5pt 0 0 0; font-size: 9.5pt;">${prepTitle}</p>
+          <p style="margin: 0; font-weight: bold; text-decoration: underline; font-size: 11.5pt;">${escapeHtml(prepName)}</p>
+          <p style="margin: 0.5pt 0 0 0; font-size: 9.5pt;">${escapeHtml(prepTitle)}</p>
         </td>
         <td width="365" style="width: 365pt; text-align: left; padding-left: 30pt; vertical-align: top;">
           <p style="margin: 0 0 3pt 0; font-size: 9.5pt;">Approved:</p>
-          <p style="margin: 0; font-weight: bold; text-decoration: underline; font-size: 11.5pt;">${appName}</p>
-          <p style="margin: 0.5pt 0 0 0; font-size: 9.5pt;">${appTitle}</p>
+          <p style="margin: 0; font-weight: bold; text-decoration: underline; font-size: 11.5pt;">${escapeHtml(appName)}</p>
+          <p style="margin: 0.5pt 0 0 0; font-size: 9.5pt;">${escapeHtml(appTitle)}</p>
         </td>
       </tr>
     </table>
@@ -2215,7 +2269,8 @@ export async function exportGridToWord(tableContainer, user) {
 /**
  * Export Ordinary Grid Schedule to Editable Microsoft Excel Spreadsheet (.xls)
  */
-export function exportGridToExcel(tableContainer, user) {
+export function exportGridToExcel(tableContainer, user, options = {}) {
+  const hideOfficialDetails = Boolean(options?.hideOfficialDetails);
   const container = tableContainer || document.querySelector('.schedule-table-container') || document.querySelector('.colored-schedule-wrapper');
   if (!container) {
     toast.error('Could not locate schedule grid table.');
@@ -2224,13 +2279,16 @@ export function exportGridToExcel(tableContainer, user) {
 
   const clone = container.cloneNode(true);
   clone.querySelectorAll('.schedule-toolbar, .fullscreen-btn, .delete-btn, .btn-icon, button, svg').forEach(el => el.remove());
+  if (hideOfficialDetails) {
+    clone.querySelectorAll('.schedule-doc-meta').forEach(el => el.remove());
+  }
 
   const titleEl = container.querySelector('.schedule-doc-title h3') || container.querySelector('.table-title-main');
   const titleText = titleEl ? titleEl.textContent.trim() : 'Schedule Grid';
 
   const bodyHtml = `
     <table border="1">
-      <tr><th colspan="7" style="font-size: 12pt; text-align: center; background: #e2e8f0; height: 24px;">${titleText}</th></tr>
+      <tr><th colspan="7" style="font-size: 12pt; text-align: center; background: #e2e8f0; height: 24px;">${escapeHtml(titleText)}</th></tr>
     </table>
     ${clone.innerHTML}
   `;

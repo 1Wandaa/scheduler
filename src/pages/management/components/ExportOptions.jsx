@@ -20,6 +20,81 @@ import { logActivity, LOG_ACTIONS } from '../../../utils/activityLogger';
 import { exportIsoToWord, exportRoomUtilizationToWord, exportFacultyWorkloadToWord } from '../../../utils/scheduleExportUtils';
 
 /**
+ * Shared CSS builder for the ISO 9001:2015 header table (used by Save Image and Print Document)
+ * so header typography (8pt small / 12pt large) and logo sizing have a single source of truth.
+ */
+function buildIsoHeaderCss({ important = false } = {}) {
+    const imp = important ? ' !important' : '';
+    return `
+        .iso-header-table {
+            width: 100%${imp};
+            border-collapse: collapse${imp};
+            margin-bottom: 6px${imp};
+            font-size: 8pt${imp};
+            font-family: "Times New Roman", Times, serif${imp};
+            color: #000${imp};
+            ${important ? 'page-break-inside: avoid !important; break-inside: avoid !important;' : ''}
+        }
+        .iso-header-table td, .iso-header-table th {
+            border: 1px solid #000${imp};
+            padding: 3px 6px${imp};
+            text-align: left${imp};
+        }
+        .iso-header-table td.logo-cell {
+            width: 12%${imp};
+            vertical-align: middle${imp};
+            padding: 2px${imp};
+            text-align: center${imp};
+        }
+        .iso-header-table img {
+            width: auto${imp};
+            max-width: 96%${imp};
+            height: 74px${imp};
+            max-height: 76px${imp};
+            object-fit: contain${imp};
+            display: block${imp};
+            margin: 0 auto${imp};
+        }
+        .iso-header-table td.doc-label-cell {
+            width: 15%${imp};
+            vertical-align: top${imp};
+            border-right: none${imp};
+            padding-left: 8px${imp};
+        }
+        .iso-header-table td.doc-label-cell.middle { vertical-align: middle${imp}; }
+        .iso-header-table td.doc-label-spacer { border-top: none${imp}; border-right: none${imp}; }
+        .iso-header-table td.doc-center-col {
+            width: 43%${imp};
+            vertical-align: middle${imp};
+            text-align: center${imp};
+        }
+        .iso-header-table td.doc-center-col.wide { width: 73%${imp}; }
+        .iso-header-table .doc-heading-lg { font-size: 12pt${imp}; font-weight: bold${imp}; margin-bottom: 2px${imp}; }
+        .iso-header-table .doc-heading-title, .iso-header-table td.doc-heading-title {
+            font-size: 12pt${imp};
+            font-weight: bold${imp};
+            letter-spacing: 1px${imp};
+            vertical-align: middle${imp};
+            text-align: center${imp};
+        }
+        .iso-header-table .doc-heading-sm { font-size: 8pt${imp}; font-weight: bold${imp}; }
+        .iso-header-table td.doc-meta-label {
+            width: 15%${imp};
+            text-align: right${imp};
+            padding-right: 8px${imp};
+            border-right: none${imp};
+        }
+        .iso-header-table td.doc-meta-val {
+            width: 15%${imp};
+            font-weight: bold${imp};
+            text-align: center${imp};
+        }
+        .iso-header-table .bold { font-weight: bold${imp}; }
+        .iso-header-table .center { text-align: center${imp}; }
+    `;
+}
+
+/**
  * Shared CSS builder for ISO schedule tables (used by Save Image and Print Document)
  * so 30m, 1h, 1.5h, and multi-block cells render with exact proportional heights.
  */
@@ -118,7 +193,7 @@ function buildIsoScheduleTableCss({
     `;
 }
 
-const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user }) => {
+const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user, hideOfficialDetails = false }) => {
     const [isExportOpen, setIsExportOpen] = useState(false);
 
     // Close export dropdown when clicking outside
@@ -186,11 +261,11 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user })
                             const workloadContent = document.querySelector('.faculty-workload-iso-document');
 
                             if (roomContent) {
-                                exportRoomUtilizationToWord(user);
+                                exportRoomUtilizationToWord(user, { hideOfficialDetails });
                             } else if (workloadContent) {
                                 exportFacultyWorkloadToWord({ user });
                             } else if (isoContent) {
-                                exportIsoToWord(user);
+                                exportIsoToWord(user, { hideOfficialDetails });
                             } else {
                                 toast.error('No printable schedule found. Please select a schedule or room first.');
                             }
@@ -237,12 +312,7 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user })
                             const isoStyles = `
                                     .printable-iso-document, .printable-iso-document * { font-family: "Times New Roman", Times, serif !important; }
                                     .printable-iso-document { width: 100%; font-family: "Times New Roman", Times, serif !important; color: #000; background: #fff; }
-                                    .iso-header-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; font-size: 8pt; font-family: "Times New Roman", Times, serif; color: #000; }
-                                    .iso-header-table td, .iso-header-table th { border: 1px solid #000; padding: 3px 6px; text-align: left; }
-                                    .iso-header-table td.logo-cell { padding: 2px; }
-                                    .iso-header-table img { width: auto; max-width: 96%; height: 74px; max-height: 76px; object-fit: contain; display: block; margin: 0 auto; }
-                                    .iso-header-table .bold { font-weight: bold; }
-                                    .iso-header-table .center { text-align: center; }
+                                    ${buildIsoHeaderCss({ important: false })}
                                     .meta-info { display: flex; justify-content: space-between; align-items: center; font-size: 9.5pt; font-weight: bold; margin-bottom: 6px; text-transform: uppercase; font-family: "Times New Roman", Times, serif; color: #000; }
                                     .meta-value { font-weight: bold; text-decoration: underline; }
                                     ${buildIsoScheduleTableCss({
@@ -736,34 +806,7 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user })
                                             page-break-inside: avoid !important;
                                             break-inside: avoid !important;
                                         }
-                                        .iso-header-table { 
-                                            width: 100% !important; 
-                                            border-collapse: collapse !important; 
-                                            margin-bottom: 6px !important; 
-                                            font-size: 8pt !important; 
-                                            font-family: "Times New Roman", Times, serif !important;
-                                            page-break-inside: avoid !important;
-                                            break-inside: avoid !important;
-                                        }
-                                        .iso-header-table td, .iso-header-table th { 
-                                            border: 1px solid #000 !important; 
-                                            padding: 3px 6px !important; 
-                                            text-align: left !important; 
-                                        }
-                                        .iso-header-table td.logo-cell {
-                                            padding: 2px !important;
-                                        }
-                                        .iso-header-table img {
-                                            width: auto !important;
-                                            max-width: 96% !important;
-                                            height: 74px !important;
-                                            max-height: 76px !important;
-                                            display: block !important;
-                                            margin: 0 auto !important;
-                                            object-fit: contain !important;
-                                        }
-                                        .iso-header-table .bold { font-weight: bold !important; }
-                                        .iso-header-table .center { text-align: center !important; }
+                                        ${buildIsoHeaderCss({ important: true })}
                                         .meta-info { 
                                             display: flex !important; 
                                             justify-content: space-between !important; 

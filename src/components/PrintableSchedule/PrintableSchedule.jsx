@@ -210,7 +210,8 @@ const PrintableSchedule = ({
     semesterInfo = '', 
     scheduleMode = 'standard',
     viewType = 'department',
-    facultyName = ''
+    facultyName = '',
+    hideOfficialDetails = false
 }) => {
     const days = DAYS; // Always 5 days (Mon - Fri) to match the official INS-CLS-08 table
     const isFaculty = viewType === 'faculty' || (!sectionName && !!facultyName);
@@ -334,33 +335,54 @@ const PrintableSchedule = ({
             {/* ISO 9001:2015 Document Header */}
             <table className="iso-header-table">
                 <tbody>
-                    <tr>
-                        <td rowSpan="4" className="center logo-cell" style={{ width: '12%', verticalAlign: 'middle', padding: '2px' }}>
-                            <img src="/download.jpg" alt="Logo" style={{ width: 'auto', maxWidth: '96%', height: '74px', maxHeight: '76px', objectFit: 'contain', display: 'block', margin: '0 auto' }} />
-                        </td>
-                        <td style={{ width: '15%', verticalAlign: 'top', borderRight: 'none', paddingLeft: '8px' }}>Document Type:</td>
-                        <td rowSpan="2" className="center" style={{ width: '43%', verticalAlign: 'middle' }}>
-                            <div className="bold" style={{ fontSize: '12pt', marginBottom: '2px' }}>DOCUMENTED INFORMATION</div>
-                            <div className="bold" style={{ fontSize: '8pt' }}>ISO 9001:2015</div>
-                        </td>
-                        <td style={{ width: '15%', textAlign: 'right', paddingRight: '8px', borderRight: 'none' }}>Document Code</td>
-                        <td className="bold center" style={{ width: '15%' }}>INS-CLS-08</td>
-                    </tr>
-                    <tr>
-                        <td style={{ borderTop: 'none', borderRight: 'none' }}></td>
-                        <td style={{ textAlign: 'right', paddingRight: '8px', borderRight: 'none' }}>Revision No.</td>
-                        <td className="bold center">00</td>
-                    </tr>
-                    <tr>
-                        <td rowSpan="2" style={{ verticalAlign: 'top', borderRight: 'none', paddingLeft: '8px' }}>Document Title:</td>
-                        <td rowSpan="2" className="bold center" style={{ fontSize: '12pt', verticalAlign: 'middle', letterSpacing: '1px' }}>CLASS SCHEDULE</td>
-                        <td style={{ textAlign: 'right', paddingRight: '8px', borderRight: 'none' }}>Effective Date</td>
-                        <td className="bold center">June 25, 2018</td>
-                    </tr>
-                    <tr>
-                        <td style={{ textAlign: 'right', paddingRight: '8px', borderRight: 'none' }}>Page</td>
-                        <td className="bold center">1 of 1</td>
-                    </tr>
+                    {hideOfficialDetails ? (
+                        <>
+                            <tr>
+                                <td rowSpan="2" className="center logo-cell">
+                                    <img src="/download.jpg" alt="Logo" />
+                                </td>
+                                <td className="doc-label-cell middle">Document Type:</td>
+                                <td className="center doc-center-col wide">
+                                    <div className="doc-heading-lg">DOCUMENTED INFORMATION</div>
+                                    <div className="doc-heading-sm">ISO 9001:2015</div>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td className="doc-label-cell middle">Document Title:</td>
+                                <td className="center doc-center-col wide doc-heading-title">CLASS SCHEDULE</td>
+                            </tr>
+                        </>
+                    ) : (
+                        <>
+                            <tr>
+                                <td rowSpan="4" className="center logo-cell">
+                                    <img src="/download.jpg" alt="Logo" />
+                                </td>
+                                <td className="doc-label-cell">Document Type:</td>
+                                <td rowSpan="2" className="center doc-center-col">
+                                    <div className="doc-heading-lg">DOCUMENTED INFORMATION</div>
+                                    <div className="doc-heading-sm">ISO 9001:2015</div>
+                                </td>
+                                <td className="doc-meta-label">Document Code</td>
+                                <td className="doc-meta-val">INS-CLS-08</td>
+                            </tr>
+                            <tr>
+                                <td className="doc-label-spacer"></td>
+                                <td className="doc-meta-label">Revision No.</td>
+                                <td className="doc-meta-val">00</td>
+                            </tr>
+                            <tr>
+                                <td rowSpan="2" className="doc-label-cell">Document Title:</td>
+                                <td rowSpan="2" className="center doc-center-col doc-heading-title">CLASS SCHEDULE</td>
+                                <td className="doc-meta-label">Effective Date</td>
+                                <td className="doc-meta-val">June 25, 2018</td>
+                            </tr>
+                            <tr>
+                                <td className="doc-meta-label">Page</td>
+                                <td className="doc-meta-val">1 of 1</td>
+                            </tr>
+                        </>
+                    )}
                 </tbody>
             </table>
 
@@ -487,18 +509,20 @@ const PrintableSchedule = ({
             </table>
 
             {/* Signatures */}
-            <div className="signatures-section">
-                <div className="signature-block">
-                    <div className="sig-label">Prepared by:</div>
-                    <div className="sig-name underline bold">{chairInfo.chairName}</div>
-                    <div className="sig-title">{chairInfo.title}</div>
+            {!hideOfficialDetails && (
+                <div className="signatures-section">
+                    <div className="signature-block">
+                        <div className="sig-label">Prepared by:</div>
+                        <div className="sig-name underline bold">{chairInfo.chairName}</div>
+                        <div className="sig-title">{chairInfo.title}</div>
+                    </div>
+                    <div className="signature-block right-aligned">
+                        <div className="sig-label">Approved:</div>
+                        <div className="sig-name underline bold">RAMY LLOYD L. LOTILLA, EdD</div>
+                        <div className="sig-title">Satellite College Director</div>
+                    </div>
                 </div>
-                <div className="signature-block right-aligned">
-                    <div className="sig-label">Approved:</div>
-                    <div className="sig-name underline bold">RAMY LLOYD L. LOTILLA, EdD</div>
-                    <div className="sig-title">Satellite College Director</div>
-                </div>
-            </div>
+            )}
         </div>
     );
 };

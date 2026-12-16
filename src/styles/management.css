@@ -45,6 +45,58 @@
   flex-wrap: wrap;
 }
 
+/* ─── Admin User-Mode Privacy Toggles ─── */
+.user-mode-privacy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--bg-surface, #ffffff);
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.user-mode-privacy-btn.is-active {
+  background-color: var(--info-bg, #eff6ff);
+  color: var(--accent-primary, #1d4ed8);
+  border-color: var(--accent-primary, #93c5fd);
+}
+
+.term-privacy-card {
+  margin-top: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: var(--bg-main);
+  padding: 16px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+}
+
+.term-privacy-info {
+  flex: 1 1 280px;
+}
+
+.term-privacy-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.term-privacy-desc {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.term-privacy-btn {
+  min-width: 175px;
+  justify-content: center;
+}
+
 .mgmt-header-info h3 {
   margin: 0;
   display: flex;
@@ -533,6 +585,7 @@
     margin-left: 0 !important;
   }
 
+  .schedule-viewer-header-actions > button,
   .schedule-viewer-header-actions .export-dropdown-container > button,
   .schedule-viewer-actions .export-dropdown-container > button {
     width: 100%;

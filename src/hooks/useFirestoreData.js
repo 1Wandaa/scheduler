@@ -67,10 +67,9 @@ function normalizeProgram(prog) {
  * Custom hook that manages ALL Firestore real-time listeners and
  * provides memoized lookup maps for efficient access.
  *
- * @param {string} activeSemester  - currently selected semester
- * @param {string} activeSemester  - currently selected semester
+ * @param {string} activeSemester   - currently selected semester
  * @param {string} activeSchoolYear - currently selected school year
- * @param {boolean} [isAdmin] - whether the current user is an admin
+ * @param {boolean} [isAdmin]       - whether the current user is an admin
  */
 export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = true) {
  // Core collection state
@@ -87,6 +86,7 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
   const [availableSemesters, setAvailableSemesters] = useState(SEMESTERS);
   const [availableSchoolYears, setAvailableSchoolYears] = useState(SCHOOL_YEARS);
   const [publishedTerms, setPublishedTerms] = useState({});
+  const [hideUserOfficialDetails, setHideUserOfficialDetails] = useState(true);
   const [loading, setLoading] = useState(true);
 
   const seedDone = useRef(false);
@@ -163,10 +163,14 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
           await courseBatch.commit();
         }
 
-        // Ensure meta/settings exists with default terms
+        // Ensure meta/settings exists with default terms and User Mode privacy default
         const settingsDoc = await getDoc(doc(db, 'meta', 'settings'));
         if (!settingsDoc.exists()) {
-          await setDoc(doc(db, 'meta', 'settings'), { semesters: SEMESTERS, schoolYears: SCHOOL_YEARS });
+          await setDoc(doc(db, 'meta', 'settings'), {
+            semesters: SEMESTERS,
+            schoolYears: SCHOOL_YEARS,
+            hideUserOfficialDetails: true,
+          });
         }
 
         // One-time non-destructive normalization of fractional subject credits (e.g. 4.25 -> 3, 7.5 -> 5)
@@ -255,7 +259,7 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
   useEffect(() => {
     const checkAllLoaded = (key) => {
       loadedSnapshots.current.add(key);
-      if (['rooms', 'professors', 'subjects', 'sections'].every(k => loadedSnapshots.current.has(k))) {
+      if (['rooms', 'professors', 'subjects', 'sections', 'meta'].every(k => loadedSnapshots.current.has(k))) {
         setLoading(false);
       }
     };
@@ -332,14 +336,24 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
       setCourses(snap.docs.map((d) => ({ ...d.data(), id: d.id })))
     );
 
-    const unsubMeta = onSnapshot(doc(db, 'meta', 'settings'), (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data.semesters) setAvailableSemesters(data.semesters);
-        if (data.schoolYears) setAvailableSchoolYears(data.schoolYears);
-        if (data.publishedTerms) setPublishedTerms(data.publishedTerms);
+    const unsubMeta = onSnapshot(
+      doc(db, 'meta', 'settings'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.semesters) setAvailableSemesters(data.semesters);
+          if (data.schoolYears) setAvailableSchoolYears(data.schoolYears);
+          if (data.publishedTerms) setPublishedTerms(data.publishedTerms);
+          if (typeof data.hideUserOfficialDetails === 'boolean') {
+            setHideUserOfficialDetails(data.hideUserOfficialDetails);
+          }
+        }
+        checkAllLoaded('meta');
+      },
+      () => {
+        checkAllLoaded('meta');
       }
-    });
+    );
 
     return () => {
       unsubRooms();
@@ -446,6 +460,12 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
       return withPeriod ? `${displayH}:${displayM} ${period}` : `${displayH}:${displayM}`;
     };
 
+    const inferredMode =
+      activeSchedules.length > 0 &&
+      !activeSchedules.some((s) => (normalizeDay(s.day) || s.day) === 'Friday')
+        ? 'fourDay'
+        : 'standard';
+
     const preEnriched = activeSchedules.map((s) => {
       const fullSubject =
         (s.subject?.id && subjectById[s.subject.id]) ||
@@ -501,49 +521,84 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
         } : fullSubject,
       };
 
+      const itemMode = s.scheduleMode || inferredMode;
+
       return {
         item: baseItem,
         fullSubject,
         isOneAndHalf,
         lecLabIntendedHours,
-        range: getScheduleTimeRange(baseItem),
+        range: getScheduleTimeRange(baseItem, itemMode),
         normDay: normalizeDay(s.day) || s.day,
       };
     });
 
-    // Upgrade legacy sub-1-hour split Lec/Lab sessions (e.g. 0.5h created from 1h / 2)
-    // to their full >= 1.0h duration whenever the expanded window fits cleanly without overlap.
-    return preEnriched.map((entry, idx) => {
-      const { item, fullSubject, isOneAndHalf, lecLabIntendedHours, range, normDay } = entry;
+    // Pure, deterministic upgrade of legacy sub-1-hour split Lec/Lab sessions (e.g. 0.5h created from 1h / 2)
+    // grouped by day to avoid O(N^2) full-term scans and sorted by start time + stable ID so order is deterministic.
+    const effectiveRanges = preEnriched.map((entry) => entry.range);
+    const indicesByDay = new Map();
+    const upgradeCandidates = [];
+
+    preEnriched.forEach((entry, idx) => {
+      const dayList = indicesByDay.get(entry.normDay);
+      if (dayList) {
+        dayList.push(idx);
+      } else {
+        indicesByDay.set(entry.normDay, [idx]);
+      }
+
+      const { item, fullSubject, isOneAndHalf, lecLabIntendedHours, range } = entry;
       if (isOneAndHalf || !fullSubject?.hasLecLab || !lecLabIntendedHours || lecLabIntendedHours < 1) {
-        return item;
+        return;
       }
-
       const targetMins = Math.round(lecLabIntendedHours * 60);
-      const currentMins = range && range.end > range.start ? (range.end - range.start) : Math.round((Number(item.hours) || 0) * 60);
-      if (currentMins >= targetMins || !range || range.start <= 0) {
-        return item;
+      const currentMins = range && range.end > range.start
+        ? (range.end - range.start)
+        : Math.round((Number(item.hours) || 0) * 60);
+      if (currentMins < targetMins && range && range.start > 0) {
+        upgradeCandidates.push(idx);
       }
+    });
 
+    if (upgradeCandidates.length === 0) {
+      return preEnriched.map((entry) => entry.item);
+    }
+
+    upgradeCandidates.sort((aIdx, bIdx) => {
+      const aStart = effectiveRanges[aIdx]?.start ?? 0;
+      const bStart = effectiveRanges[bIdx]?.start ?? 0;
+      if (aStart !== bStart) return aStart - bStart;
+      return String(preEnriched[aIdx].item.id || '').localeCompare(String(preEnriched[bIdx].item.id || ''));
+    });
+
+    const upgradedItemsByIdx = new Map();
+
+    for (const idx of upgradeCandidates) {
+      const { item, fullSubject, lecLabIntendedHours, range, normDay } = preEnriched[idx];
+      const targetMins = Math.round(lecLabIntendedHours * 60);
       const upgradedStart = range.start;
       const upgradedEnd = upgradedStart + targetMins;
+
       if (upgradedStart < 420 || upgradedEnd > 1080 || overlapsLunchBreak(upgradedStart, upgradedEnd)) {
-        return item;
+        continue;
       }
 
-      const hasCollision = preEnriched.some((other, oIdx) => {
-        if (oIdx === idx || other.normDay !== normDay) return false;
-        if (!other.range || other.range.end <= other.range.start) return false;
+      const sameDayIndices = indicesByDay.get(normDay) || [];
+      const hasCollision = sameDayIndices.some((oIdx) => {
+        if (oIdx === idx) return false;
+        const otherRange = effectiveRanges[oIdx];
+        if (!otherRange || otherRange.end <= otherRange.start) return false;
+        const otherItem = preEnriched[oIdx].item;
         const sharesEntity =
-          entitiesMatch(item.room, other.item.room) ||
-          entitiesMatch(item.professor, other.item.professor) ||
-          entitiesMatch(item.section, other.item.section);
+          entitiesMatch(item.room, otherItem.room) ||
+          entitiesMatch(item.professor, otherItem.professor) ||
+          entitiesMatch(item.section, otherItem.section);
         if (!sharesEntity) return false;
-        return upgradedStart < other.range.end && upgradedEnd > other.range.start;
+        return upgradedStart < otherRange.end && upgradedEnd > otherRange.start;
       });
 
       if (hasCollision) {
-        return item;
+        continue;
       }
 
       let upgradedTimeSlot = item.timeSlot;
@@ -559,9 +614,8 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
         }
       }
 
-      entry.range = { start: upgradedStart, end: upgradedEnd };
-
-      return {
+      effectiveRanges[idx] = { start: upgradedStart, end: upgradedEnd };
+      upgradedItemsByIdx.set(idx, {
         ...item,
         hours: lecLabIntendedHours,
         timeSlot: upgradedTimeSlot,
@@ -569,8 +623,10 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
           ...fullSubject,
           hoursPerMeeting: lecLabIntendedHours,
         } : fullSubject,
-      };
-    });
+      });
+    }
+
+    return preEnriched.map((entry, idx) => upgradedItemsByIdx.get(idx) || entry.item);
   }, [activeSchedules, professorById, roomById, sectionById, subjectById, subjectByCode]);
 
   return {
@@ -592,6 +648,7 @@ export function useFirestoreData(activeSemester, activeSchoolYear, isAdmin = tru
     availableSchoolYears,
     publishedTerms,
     setPublishedTerms,
+    hideUserOfficialDetails,
 
     // Lookup maps
     roomById,

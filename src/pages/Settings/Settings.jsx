@@ -29,11 +29,12 @@ const YEAR_LEVELS = [
   { value: 4, label: '4th Year' },
 ];
 
-const Settings = ({ user, onUpdateUser, onBack }) => {
+const Settings = ({ user, onUpdateUser, onBack, hideUserOfficialDetails = true, onToggleHideUserOfficialDetails }) => {
   const [activeTab, setActiveTab] = useState('profile'); // 'profile' | 'preferences' | 'security'
   const [docId, setDocId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isTogglingUserVisibility, setIsTogglingUserVisibility] = useState(false);
 
   // Profile Form States
   const [name, setName] = useState('');
@@ -144,7 +145,9 @@ const Settings = ({ user, onUpdateUser, onBack }) => {
             if (idSnap.exists()) {
               foundDoc = idSnap;
             }
-          } catch (e) {}
+          } catch {
+            // Ignore direct lookup error
+          }
         }
 
         // 3. Fallback to query by clean username
@@ -420,11 +423,11 @@ const Settings = ({ user, onUpdateUser, onBack }) => {
             // Delete the alternate dummy Auth account completely!
             await deleteUser(altCred.user);
           }
-        } catch (syncErr) {
+        } catch {
           // Alt account doesn't exist or already has different credentials
         } finally {
           if (secondaryApp) {
-            try { await deleteApp(secondaryApp); } catch (e) {}
+            try { await deleteApp(secondaryApp); } catch { /* ignore cleanup error */ }
           }
         }
       }
@@ -862,6 +865,32 @@ const Settings = ({ user, onUpdateUser, onBack }) => {
               <span className="slider-round"></span>
             </label>
           </div>
+
+          {isAdmin && onToggleHideUserOfficialDetails && (
+            <div className="settings-pref-row">
+              <div className="settings-pref-info">
+                <h3>Hide ISO Doc. Code &amp; Signatories (User Mode)</h3>
+                <p>Hide ISO document codes and Department Chair / School Director signatory names for viewing-only users on the main timetable, Print, Save Image, and Word exports.</p>
+              </div>
+              <label className="switch-toggle">
+                <input
+                  type="checkbox"
+                  checked={Boolean(hideUserOfficialDetails)}
+                  disabled={isTogglingUserVisibility}
+                  onChange={async (e) => {
+                    const val = e.target.checked;
+                    setIsTogglingUserVisibility(true);
+                    try {
+                      await onToggleHideUserOfficialDetails(val);
+                    } finally {
+                      setIsTogglingUserVisibility(false);
+                    }
+                  }}
+                />
+                <span className="slider-round"></span>
+              </label>
+            </div>
+          )}
         </div>
       )}
 

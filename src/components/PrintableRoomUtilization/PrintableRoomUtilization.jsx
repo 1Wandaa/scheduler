@@ -100,7 +100,8 @@ const PrintableRoomUtilization = ({
     scheduleMode = 'standard',
     departments = [],
     targetDepartment = '',
-    programName = ''
+    programName = '',
+    hideOfficialDetails = false
 }) => {
     const [headerImgFailed, setHeaderImgFailed] = useState(false);
     const [footerImgFailed, setFooterImgFailed] = useState(false);
@@ -522,23 +523,25 @@ const PrintableRoomUtilization = ({
                     </div>
 
                     {/* Official 3-Column Signatories */}
-                    <div className="room-util-signatures">
-                        <div className="sig-block">
-                            <div className="sig-label">Prepared by:</div>
-                            <div className="sig-name">CHERILYN G. VILLASIS</div>
-                            <div className="sig-title">Department Secretary</div>
+                    {!hideOfficialDetails && (
+                        <div className="room-util-signatures">
+                            <div className="sig-block">
+                                <div className="sig-label">Prepared by:</div>
+                                <div className="sig-name">CHERILYN G. VILLASIS</div>
+                                <div className="sig-title">Department Secretary</div>
+                            </div>
+                            <div className="sig-block">
+                                <div className="sig-label">Noted:</div>
+                                <div className="sig-name">{chairInfo.chairName}</div>
+                                <div className="sig-title">{chairInfo.title || 'Program Coordinator'}</div>
+                            </div>
+                            <div className="sig-block">
+                                <div className="sig-label">Approved:</div>
+                                <div className="sig-name">RAMY LLOYD L. LOTILLA, EdD</div>
+                                <div className="sig-title">Satellite College Director</div>
+                            </div>
                         </div>
-                        <div className="sig-block">
-                            <div className="sig-label">Noted:</div>
-                            <div className="sig-name">{chairInfo.chairName}</div>
-                            <div className="sig-title">{chairInfo.title || 'Program Coordinator'}</div>
-                        </div>
-                        <div className="sig-block">
-                            <div className="sig-label">Approved:</div>
-                            <div className="sig-name">RAMY LLOYD L. LOTILLA, EdD</div>
-                            <div className="sig-title">Satellite College Director</div>
-                        </div>
-                    </div>
+                    )}
                 </div>
 
                 {/* Official CAPSU Full-Bleed Footer */}

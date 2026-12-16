@@ -5,9 +5,10 @@ import { toast } from 'sonner';
 import { useGlobalDialog } from '../../context/GlobalDialogContext';
 import { logActivity, LOG_ACTIONS } from '../../utils/activityLogger';
 
-function TermManagement({ availableSemesters, availableSchoolYears, onBack, publishedTerms = {}, setPublishedTerms, user }) {
+function TermManagement({ availableSemesters, availableSchoolYears, onBack, publishedTerms = {}, setPublishedTerms, hideUserOfficialDetails = true, onToggleHideUserOfficialDetails, user }) {
     const { confirm, prompt } = useGlobalDialog();
     const [isSaving, setIsSaving] = useState(false);
+    const [isUpdatingVisibility, setIsUpdatingVisibility] = useState(false);
 
     const [publishSemester, setPublishSemester] = useState(availableSemesters.length > 0 ? availableSemesters[availableSemesters.length - 1] : '');
     const [publishYear, setPublishYear] = useState(availableSchoolYears.length > 0 ? availableSchoolYears[availableSchoolYears.length - 1] : '');
@@ -334,6 +335,36 @@ function TermManagement({ availableSemesters, availableSchoolYears, onBack, publ
                         )}
                     </div>
                 </div>
+
+                {onToggleHideUserOfficialDetails && (
+                    <div className="term-privacy-card">
+                        <div className="term-privacy-info">
+                            <div className="term-privacy-title">
+                                Hide ISO Document Code &amp; Signatories in User Mode
+                            </div>
+                            <div className="term-privacy-desc">
+                                When enabled, viewing-only users cannot see the ISO document code or the Department Chair and School Director signatory names on the main timetable or in ISO/Word/Image exports.
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            className={`btn term-privacy-btn ${hideUserOfficialDetails ? 'btn-primary' : 'btn-outline'}`}
+                            disabled={isUpdatingVisibility}
+                            onClick={async () => {
+                                setIsUpdatingVisibility(true);
+                                try {
+                                    await onToggleHideUserOfficialDetails(!hideUserOfficialDetails);
+                                } finally {
+                                    setIsUpdatingVisibility(false);
+                                }
+                            }}
+                        >
+                            {isUpdatingVisibility
+                                ? 'Updating...'
+                                : (hideUserOfficialDetails ? 'Enabled (Hidden)' : 'Disabled (Visible)')}
+                        </button>
+                    </div>
+                )}
             </div>
         </div>
     );

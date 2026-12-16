@@ -10,9 +10,13 @@ import { useGlobalDialog } from '../../context/GlobalDialogContext';
 import CustomSelect from '../../components/CustomSelect/CustomSelect';
 import { getFacultyFreeTimeActivities, saveFacultyFreeTimeActivities, getFreeTimeTermKey } from '../../utils/freeTimeUtils';
 
-function ScheduleViewer({ user, schedules, rooms, professors, sections, isAdmin, isFaculty = false, onUpdateSchedule, onRemoveSchedule, onRemoveSchedulesBatch, activeSemester = '', activeSchoolYear = '', departments = [], isPublished = true, onBack }) {
+function ScheduleViewer({ user, schedules, rooms, professors, sections, isAdmin, isFaculty = false, onUpdateSchedule, onRemoveSchedule, onRemoveSchedulesBatch, activeSemester = '', activeSchoolYear = '', departments = [], isPublished = true, hideUserOfficialDetails = true, onToggleHideUserOfficialDetails, onBack }) {
     const { confirm } = useGlobalDialog();
     const location = useLocation();
+    const [isTogglingUserVisibility, setIsTogglingUserVisibility] = useState(false);
+
+    const isUserOnly = !isAdmin && !isFaculty;
+    const hideOfficialDetails = isUserOnly && Boolean(hideUserOfficialDetails);
 
     const [viewType, setViewType] = useState(location.state?.viewTarget?.viewType || 'department');
     const [selectedId, setSelectedId] = useState(location.state?.viewTarget?.selectedId || user?.department || '');
@@ -555,11 +559,48 @@ function ScheduleViewer({ user, schedules, rooms, professors, sections, isAdmin,
                         </div>
                     </div>
                     <div className="schedule-viewer-header-actions">
+                        {isAdmin && onToggleHideUserOfficialDetails && (
+                            <button
+                                type="button"
+                                className={`btn btn-sm user-mode-privacy-btn${hideUserOfficialDetails ? ' is-active' : ''}`}
+                                disabled={isTogglingUserVisibility}
+                                onClick={async () => {
+                                    setIsTogglingUserVisibility(true);
+                                    try {
+                                        await onToggleHideUserOfficialDetails(!hideUserOfficialDetails);
+                                    } finally {
+                                        setIsTogglingUserVisibility(false);
+                                    }
+                                }}
+                                title={hideUserOfficialDetails
+                                    ? 'Enabled: Viewing-only users cannot see ISO document code or Chair/Director signatory names. Click to disable.'
+                                    : 'Disabled: Viewing-only users can see ISO document code and Chair/Director signatory names. Click to enable.'}
+                            >
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    {hideUserOfficialDetails ? (
+                                        <>
+                                            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                                            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                                            <line x1="1" y1="1" x2="23" y2="23" />
+                                        </>
+                                    ) : (
+                                        <>
+                                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                                            <circle cx="12" cy="12" r="3" />
+                                        </>
+                                    )}
+                                </svg>
+                                {isTogglingUserVisibility
+                                    ? 'Updating...'
+                                    : (hideUserOfficialDetails ? 'User Mode: Hide Doc/Signatories (ON)' : 'User Mode: Hide Doc/Signatories (OFF)')}
+                            </button>
+                        )}
                         <ExportOptions
                             user={user}
                             isGenerating={isGenerating}
                             setIsGenerating={setIsGenerating}
                             setPreviewImage={setPreviewImage}
+                            hideOfficialDetails={hideOfficialDetails}
                         />
                     </div>
                 </div>
@@ -715,6 +756,7 @@ function ScheduleViewer({ user, schedules, rooms, professors, sections, isAdmin,
                     onToggleFreeTimeMode={() => setIsFreeTimeMode(prev => !prev)}
                     onUpdateFreeTimeSegment={handleUpdateFreeTimeSegment}
                     onClearAllFreeTime={handleClearAllFreeTime}
+                    hideOfficialDetails={hideOfficialDetails}
                 />
             </div>
 
@@ -726,6 +768,7 @@ function ScheduleViewer({ user, schedules, rooms, professors, sections, isAdmin,
                     scheduleMode={detectedScheduleMode}
                     departments={departments}
                     targetDepartment={viewType === 'department' ? selectedId : ''}
+                    hideOfficialDetails={hideOfficialDetails}
                 />
             ) : (
                 <PrintableSchedule
@@ -749,6 +792,7 @@ function ScheduleViewer({ user, schedules, rooms, professors, sections, isAdmin,
                                     : (activeEntity?.department || '')
                     }
                     semesterInfo={`${activeSemester} ${activeSchoolYear}`.trim() || "2nd Sem 2025-2026"}
+                    hideOfficialDetails={hideOfficialDetails}
                 />
             )}
 
