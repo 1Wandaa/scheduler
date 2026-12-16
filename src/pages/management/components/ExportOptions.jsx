@@ -1255,6 +1255,41 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user, h
                                 }
                             `;
 
+                            // MOBILE ONLY: mobile browsers often ignore the `letter landscape` keyword
+                            // and fall back to a portrait sheet (ISO doc ends up on the top half).
+                            // Force an explicit landscape page box (11in x 8.5in, width > height) and
+                            // lock the document to that exact landscape size, upright (no rotation).
+                            const isMobileDevice = (typeof window !== 'undefined') && (
+                                window.matchMedia('(max-width: 768px)').matches ||
+                                /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')
+                            );
+                            const useMobileIsoLandscape = isMobileDevice && !isRoom && !isWorkload;
+
+                            const mobileIsoLandscapeStyles = `
+                                @page {
+                                    size: 11in 8.5in;
+                                    margin: 0;
+                                }
+                                html, body {
+                                    width: 11in !important;
+                                    min-width: 11in !important;
+                                    height: 8.5in !important;
+                                    max-height: 8.5in !important;
+                                    overflow: hidden !important;
+                                }
+                                .print-wrapper {
+                                    width: 11in !important;
+                                    max-width: 11in !important;
+                                    height: 8.5in !important;
+                                    padding: 0.25in 0.35in !important;
+                                    overflow: hidden !important;
+                                }
+                                .print-fit-inner {
+                                    width: 100% !important;
+                                    transform-origin: top left !important;
+                                }
+                            `;
+
                             let printHtml = printContent.innerHTML;
                             if (isRoom) {
                                 printHtml = printHtml.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '');
@@ -1289,9 +1324,10 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user, h
                                 <head>
                                     <style>
                                         ${isRoom ? roomPrintStyles : (isWorkload ? workloadPrintStyles : isoPrintStyles)}
+                                        ${useMobileIsoLandscape ? mobileIsoLandscapeStyles : ''}
                                     </style>
                                 </head>
-                                <body><div class="print-wrapper">${printHtml}</div></body>
+                                <body><div class="print-wrapper">${useMobileIsoLandscape ? `<div class="print-fit-inner">${printHtml}</div>` : printHtml}</div></body>
                                 </html>
                             `);
                             doc.close();
@@ -1304,7 +1340,27 @@ const ExportOptions = ({ isGenerating, setIsGenerating, setPreviewImage, user, h
                                     : (isWorkload ? 'Printed faculty workload document' : 'Printed ISO format schedule document')
                             });
                             const iframeImgs = Array.from(doc.querySelectorAll('img'));
+                            const fitMobileIsoToPage = () => {
+                                if (!useMobileIsoLandscape) return;
+                                try {
+                                    const wrapper = doc.querySelector('.print-wrapper');
+                                    const inner = doc.querySelector('.print-fit-inner');
+                                    if (!wrapper || !inner) return;
+                                    inner.style.transform = 'none';
+                                    const cs = iframe.contentWindow.getComputedStyle(wrapper);
+                                    const availH = wrapper.clientHeight - parseFloat(cs.paddingTop || 0) - parseFloat(cs.paddingBottom || 0);
+                                    const contentH = inner.scrollHeight;
+                                    if (contentH > availH && availH > 0) {
+                                        const scale = availH / contentH;
+                                        inner.style.transform = `scale(${scale})`;
+                                        inner.style.width = `${100 / scale}%`;
+                                    }
+                                } catch {
+                                    // keep unscaled layout
+                                }
+                            };
                             const triggerPrint = () => {
+                                fitMobileIsoToPage();
                                 iframe.contentWindow.print();
                                 setTimeout(() => {
                                     if (iframe.parentNode) {
